@@ -1,0 +1,1796 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SMART GARAGE // 雲端像素中控台 (EMQX WSS)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #101724;
+      --card: #1b2538;
+      --card-soft: #141c2b;
+      --border-hi: #2f4161;
+      --border-lo: #0a0f18;
+      --text: #e2e8f0;
+      --muted: #8fa3bf;
+      --cyan: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --px-font: "Silkscreen", "Press Start 2P", monospace;
+      --cn-font: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      overflow-x: hidden;
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(to right, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+      background-size: 20px 20px;
+      color: var(--text);
+      font-family: var(--cn-font);
+      line-height: 1.5;
+    }
+
+    body { padding: 14px 12px 34px; }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .px { font-family: var(--px-font); letter-spacing: 0.03em; }
+
+    .panel {
+      background: var(--card);
+      border: 2px solid var(--border-hi);
+      box-shadow:
+        0 0 0 2px var(--border-lo),
+        inset 0 2px 0 rgba(255, 255, 255, 0.07),
+        inset 0 -3px 0 rgba(0, 0, 0, 0.35),
+        0 6px 0 var(--border-lo);
+      padding: 16px;
+      position: relative;
+    }
+
+    .panel.alert-glow {
+      border-color: var(--red);
+      animation: redBreath 1.2s ease-in-out infinite;
+    }
+
+    @keyframes redBreath {
+      0%, 100% { box-shadow: 0 0 0 2px var(--border-lo), 0 0 14px rgba(248, 113, 113, 0.25), 0 6px 0 var(--border-lo); }
+      50%      { box-shadow: 0 0 0 2px var(--border-lo), 0 0 28px rgba(248, 113, 113, 0.6), 0 6px 0 var(--border-lo); }
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: linear-gradient(180deg, #213049 0%, #172133 100%);
+    }
+
+    .brand { display: flex; flex-direction: column; gap: 2px; }
+    .brand-title {
+      font-family: var(--px-font);
+      font-size: 1.05rem;
+      color: var(--cyan);
+      text-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+    }
+    .brand-sub { font-size: 0.84rem; color: var(--muted); font-weight: 500; }
+
+    .topbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .hud-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--card-soft);
+      border: 2px solid var(--border-hi);
+      padding: 6px 12px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
+    }
+
+    .led-dot {
+      width: 10px;
+      height: 10px;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green), 0 0 0 2px rgba(52, 211, 153, 0.25);
+      animation: ledPulse 1.6s ease-in-out infinite;
+    }
+
+    .led-dot.offline { background: var(--red); box-shadow: 0 0 8px var(--red); animation: none; }
+    .led-dot.connecting { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+
+    @keyframes ledPulse {
+      0%, 100% { opacity: 1; }
+      50%      { opacity: 0.45; }
+    }
+
+    .mqtt-panel.is-collapsed { display: none; }
+
+    .mqtt-grid {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .field-box { display: flex; flex-direction: column; gap: 4px; }
+    .field-lbl { font-size: 0.76rem; color: var(--muted); font-weight: 700; }
+
+    input[type="text"], input[type="password"] {
+      width: 100%;
+      min-height: 44px;
+      padding: 8px 10px;
+      background: var(--card-soft);
+      color: var(--text);
+      border: 2px solid var(--border-hi);
+      font-family: var(--cn-font);
+      font-size: 0.86rem;
+    }
+
+    input[type="text"]:focus, input[type="password"]:focus {
+      outline: none;
+      border-color: var(--cyan);
+    }
+
+    .mqtt-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .remember-lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .remember-lbl input { width: 18px; height: 18px; accent-color: var(--cyan); cursor: pointer; }
+
+    .mqtt-btn-group { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .mode-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+    }
+    .mode-bar.monitoring { border-color: var(--green); background: linear-gradient(90deg, rgba(52, 211, 153, 0.12), var(--card)); }
+    .mode-bar.standby    { border-color: var(--amber); background: linear-gradient(90deg, rgba(251, 191, 36, 0.10), var(--card)); }
+
+    .mode-info { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 240px; }
+    .mode-row  { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 700; font-size: 0.95rem; }
+    .mode-desc { font-size: 0.82rem; color: var(--muted); }
+    .mode-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+    .alert-banner {
+      display: none;
+      align-items: center;
+      gap: 12px;
+      background: linear-gradient(90deg, #7f1d1d, #991b1b, #7f1d1d);
+      border: 2px solid var(--red);
+      box-shadow: 0 0 0 2px var(--border-lo), 0 0 20px rgba(248, 113, 113, 0.45);
+      padding: 12px 16px;
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.92rem;
+    }
+    .alert-banner.show { display: flex; animation: redBreath 1s ease-in-out infinite; }
+
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid rgba(56, 189, 248, 0.14);
+    }
+
+    .card-title { display: flex; align-items: center; gap: 8px; font-size: 0.96rem; font-weight: 700; color: #f8fafc; }
+    .card-title .tag-en { font-family: var(--px-font); font-size: 0.72rem; color: var(--cyan); opacity: 0.9; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      border: 2px solid transparent;
+      white-space: nowrap;
+    }
+    .b-safe    { background: rgba(52, 211, 153, 0.16); color: var(--green); border-color: rgba(52, 211, 153, 0.45); }
+    .b-warn    { background: rgba(251, 191, 36, 0.16); color: var(--amber); border-color: rgba(251, 191, 36, 0.45); }
+    .b-danger  { background: rgba(248, 113, 113, 0.22); color: #fecaca; border-color: var(--red); }
+    .b-cyan    { background: rgba(56, 189, 248, 0.16); color: var(--cyan); border-color: rgba(56, 189, 248, 0.45); }
+    .b-neutral { background: rgba(143, 163, 191, 0.14); color: #cbd5e1; border-color: #334155; }
+
+    button {
+      font-family: var(--cn-font);
+      font-size: 0.88rem;
+      font-weight: 700;
+      min-height: 44px;
+      padding: 8px 12px;
+      color: #e2e8f0;
+      background: #25334d;
+      border: 2px solid #3c527a;
+      box-shadow: 0 4px 0 var(--border-lo), inset 0 2px 0 rgba(255, 255, 255, 0.12);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.15s ease, border-color 0.15s ease;
+      user-select: none;
+    }
+    button:hover:not(:disabled) { background: #2d3f5e; border-color: var(--cyan); }
+    button:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--border-lo); }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+
+    button.active-cyan  { background: #0c4a6e; border-color: var(--cyan);  color: #e0f2fe; box-shadow: 0 4px 0 var(--border-lo), 0 0 12px rgba(56, 189, 248, 0.35); }
+    button.active-green { background: #065f46; border-color: var(--green); color: #d1fae5; box-shadow: 0 4px 0 var(--border-lo), 0 0 12px rgba(52, 211, 153, 0.35); }
+    button.active-amber { background: #78350f; border-color: var(--amber); color: #fef3c7; box-shadow: 0 4px 0 var(--border-lo), 0 0 12px rgba(251, 191, 36, 0.32); }
+    button.active-red, button.btn-danger { background: #7f1d1d; border-color: var(--red); color: #fee2e2; box-shadow: 0 4px 0 var(--border-lo), 0 0 12px rgba(248, 113, 113, 0.35); }
+    button.active-dim   { background: #172030; border-color: #475569; color: #94a3b8; }
+
+    .btn-ind { width: 7px; height: 7px; background: #475569; flex-shrink: 0; }
+    button.active-cyan .btn-ind  { background: var(--cyan);  box-shadow: 0 0 6px var(--cyan); }
+    button.active-green .btn-ind { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    button.active-amber .btn-ind { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+    button.active-red .btn-ind   { background: var(--red);   box-shadow: 0 0 6px var(--red); }
+
+    .btn-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+
+    .main-grid { display: grid; grid-template-columns: 1.18fr 1fr; gap: 14px; align-items: stretch; }
+    .right-stack { display: flex; flex-direction: column; gap: 14px; }
+
+    .garage-viewport {
+      position: relative;
+      background: #070b14;
+      border: 2px solid var(--border-hi);
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.85);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .garage-viewport::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 3;
+      box-shadow: inset 0 0 42px rgba(0, 0, 0, 0.68);
+    }
+    .garage-viewport.is-alert { border-color: var(--red); box-shadow: inset 0 0 28px rgba(248, 113, 113, 0.35), 0 0 18px rgba(248, 113, 113, 0.35); }
+    .garage-canvas { width: 100%; height: auto; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+    .garage-light { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+    .garage-hud { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 10px; font-family: var(--px-font); font-size: 0.7rem; color: var(--muted); }
+    .garage-hud span strong { color: var(--cyan); }
+
+    .co-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .co-num { font-family: var(--px-font); font-size: 2.1rem; color: var(--green); line-height: 1; text-shadow: 0 0 12px rgba(52, 211, 153, 0.35); }
+    .co-num.warn   { color: var(--amber); text-shadow: 0 0 12px rgba(251, 191, 36, 0.35); }
+    .co-num.danger { color: var(--red);   text-shadow: 0 0 14px rgba(248, 113, 113, 0.5); }
+
+    .px-bar-wrap { position: relative; height: 18px; background: var(--card-soft); border: 2px solid var(--border-hi); overflow: hidden; margin-bottom: 6px; }
+    .px-bar-fill {
+      height: 100%; width: 0%; transition: width 0.3s ease;
+      background: repeating-linear-gradient(90deg, var(--green) 0px, var(--green) 10px, rgba(16, 23, 36, 0.45) 10px, rgba(16, 23, 36, 0.45) 12px);
+    }
+    .px-bar-fill.warn   { background: repeating-linear-gradient(90deg, var(--amber) 0px, var(--amber) 10px, rgba(16, 23, 36, 0.45) 10px, rgba(16, 23, 36, 0.45) 12px); }
+    .px-bar-fill.danger { background: repeating-linear-gradient(90deg, var(--red) 0px, var(--red) 10px, rgba(16, 23, 36, 0.45) 10px, rgba(16, 23, 36, 0.45) 12px); }
+    .px-bar-mark { position: absolute; top: 0; bottom: 0; left: 70%; width: 2px; background: #fff; box-shadow: 0 0 6px #fff; }
+    .scale-row { display: flex; justify-content: space-between; font-size: 0.74rem; color: var(--muted); }
+
+    .env-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    .env-tile { background: var(--card-soft); border: 2px solid #293852; padding: 10px 12px; }
+    .env-lbl { font-size: 0.76rem; color: var(--muted); margin-bottom: 4px; }
+    .env-val { font-family: var(--px-font); font-size: 1.45rem; color: var(--cyan); }
+    .env-val span.u { font-size: 0.8rem; color: var(--muted); margin-left: 3px; }
+
+    .sim-sliders { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .sim-sliders.is-hidden { display: none; }
+
+    .ctrl-deck { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .ctrl-meta { font-size: 0.8rem; color: var(--muted); margin-bottom: 10px; }
+    .forced-note { display: none; margin-bottom: 10px; padding: 6px 10px; background: rgba(248, 113, 113, 0.16); border: 2px solid var(--red); color: #fecaca; font-size: 0.78rem; font-weight: 700; text-align: center; }
+    .panel.forced .forced-note { display: block; }
+
+    .song-top { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
+    select.px-select { width: 100%; min-height: 44px; padding: 8px 12px; background: var(--card-soft); color: var(--text); border: 2px solid var(--border-hi); font-family: var(--cn-font); font-size: 0.88rem; font-weight: 700; cursor: pointer; }
+    select.px-select:focus { outline: none; border-color: var(--cyan); }
+
+    .audio-tele { margin-top: 12px; padding: 12px; background: var(--card-soft); border: 2px solid #293852; display: flex; flex-direction: column; gap: 8px; }
+    .tele-row  { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+    .tele-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .note-box  { font-family: var(--px-font); font-size: 0.98rem; padding: 4px 10px; background: rgba(56, 189, 248, 0.18); border: 2px solid var(--cyan); color: var(--cyan); }
+
+    .eq-bars { display: inline-flex; align-items: flex-end; gap: 3px; height: 22px; padding: 2px 6px; background: #0d1421; border: 1px solid #2a3b57; }
+    .eq-bar { width: 5px; height: 4px; background: #334155; }
+    .eq-bars.playing .eq-bar { background: var(--cyan); box-shadow: 0 0 6px rgba(56, 189, 248, 0.55); }
+    .eq-bars.playing .eq-bar:nth-child(1) { animation: eqJump 0.48s steps(4) infinite; }
+    .eq-bars.playing .eq-bar:nth-child(2) { animation: eqJump 0.36s steps(4) infinite 0.1s; }
+    .eq-bars.playing .eq-bar:nth-child(3) { animation: eqJump 0.54s steps(4) infinite 0.2s; }
+    .eq-bars.playing .eq-bar:nth-child(4) { animation: eqJump 0.40s steps(4) infinite 0.05s; }
+    .eq-bars.playing .eq-bar:nth-child(5) { animation: eqJump 0.50s steps(4) infinite 0.15s; }
+    .eq-bars.playing .eq-bar:nth-child(6) { animation: eqJump 0.38s steps(4) infinite 0.25s; }
+    @keyframes eqJump { 0%, 100% { height: 4px; } 50% { height: 17px; } }
+
+    .adsr-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+    .adsr-pill { font-family: var(--px-font); font-size: 0.64rem; padding: 3px 7px; background: #1b2538; border: 1px solid #334155; color: #64748b; }
+    .adsr-pill.active { background: var(--cyan); border-color: #e0f2fe; color: #0b111d; box-shadow: 0 0 8px rgba(56, 189, 248, 0.55); }
+
+    .prog-wrap { height: 10px; background: #0b111d; border: 1px solid #334155; overflow: hidden; }
+    .prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--green)); transition: width 0.25s ease; }
+    .tele-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 0.78rem; color: var(--muted); }
+
+    .tune-grid { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .tune-box  { display: flex; flex-direction: column; gap: 6px; }
+    .tune-lbl  { display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; color: var(--muted); font-weight: 700; }
+    .tune-lbl strong { font-family: var(--px-font); color: var(--cyan); font-size: 0.78rem; }
+    input[type="range"] { width: 100%; height: 10px; accent-color: var(--cyan); cursor: pointer; }
+
+    .song-footer { margin-top: 12px; padding-top: 10px; border-top: 2px solid rgba(56, 189, 248, 0.12); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+
+    .log-list { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+    .log-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--card-soft); border-left: 4px solid var(--cyan); font-size: 0.84rem; }
+    .log-item.warn { border-left-color: var(--red); }
+    .log-item.ok   { border-left-color: var(--green); }
+    .log-item.sys  { border-left-color: var(--amber); }
+    .log-time { font-family: var(--px-font); font-size: 0.68rem; color: var(--muted); flex-shrink: 0; }
+    .log-msg  { color: var(--text); word-break: break-word; }
+    .empty-log { text-align: center; color: var(--muted); font-size: 0.84rem; padding: 12px 0; }
+
+    .footer-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); padding: 2px 4px; }
+
+    @media (max-width: 959px) {
+      .main-grid, .ctrl-deck, .tune-grid, .song-top, .sim-sliders, .mqtt-grid { grid-template-columns: 1fr; }
+      .brand-title { font-size: 0.9rem; }
+      .co-num { font-size: 1.8rem; }
+      .mode-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+      .song-footer button, .mqtt-btn-group button { width: 100%; }
+      .mqtt-btn-group { width: 100%; display: grid; grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="panel topbar">
+      <div class="brand">
+        <div class="brand-title">SMART GARAGE // CLOUD CONSOLE</div>
+        <div class="brand-sub">EMQX Cloud Serverless (WSS 8084) 跨網域遠端像素中控台</div>
+      </div>
+      <div class="topbar-right">
+        <div class="hud-chip">
+          <span id="connDot" class="led-dot offline"></span>
+          <span id="connText">尚未連線</span>
+        </div>
+        <div class="hud-chip px" id="liveClock">--:--:--</div>
+        <button style="min-height:38px;padding:4px 10px;font-size:0.8rem;" onclick="toggleMqttPanel()">雲端設定</button>
+      </div>
+    </header>
+
+    <section id="mqttPanel" class="panel mqtt-panel">
+      <div class="card-head">
+        <div class="card-title">
+          <span>EMQX 雲端連線設定</span>
+          <span class="tag-en">WSS :8084/mqtt</span>
+        </div>
+        <span id="mqttStatusBadge" class="badge b-neutral">未連線</span>
+      </div>
+      <div class="mqtt-grid">
+        <div class="field-box">
+          <label class="field-lbl" for="inputHost">EMQX Broker Host（不含 wss://）</label>
+          <input id="inputHost" type="text" placeholder="例如：xxxxxxxx.ala.asia-southeast1.emqxsl.com" autocomplete="off">
+        </div>
+        <div class="field-box">
+          <label class="field-lbl" for="inputUser">Username</label>
+          <input id="inputUser" type="text" placeholder="EMQX 帳號" autocomplete="username">
+        </div>
+        <div class="field-box">
+          <label class="field-lbl" for="inputPass">Password</label>
+          <input id="inputPass" type="password" placeholder="EMQX 密碼" autocomplete="current-password">
+        </div>
+        <div class="field-box">
+          <label class="field-lbl" for="inputPrefix">Topic Prefix</label>
+          <input id="inputPrefix" type="text" value="smartgarage/v1" autocomplete="off">
+        </div>
+      </div>
+      <div class="mqtt-actions">
+        <label class="remember-lbl">
+          <input id="chkRemember" type="checkbox">
+          <span>記住在此裝置（存於本機瀏覽器 localStorage）</span>
+        </label>
+        <div class="mqtt-btn-group">
+          <button id="btnMqttConnect" class="active-cyan" onclick="connectMqtt()"><span class="btn-ind"></span>連線至雲端</button>
+          <button id="btnMqttDisconnect" onclick="disconnectMqtt()" disabled>中斷連線</button>
+          <button class="btn-danger" onclick="clearSavedCreds()">清除儲存／登出</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="modeBar" class="panel mode-bar standby">
+      <div class="mode-info">
+        <div class="mode-row">
+          <span>系統運作模式：</span>
+          <span id="modeBadge" class="badge b-warn">待命（靜音）</span>
+        </div>
+        <div id="modeDesc" class="mode-desc">請先於上方輸入 EMQX 連線資訊以接收 ESP32 即時狀態。</div>
+      </div>
+      <div class="mode-actions">
+        <button id="btnMonitorOn" onclick="publishCmd({cmd:'monitor',state:'on'})"><span class="btn-ind"></span>啟用自動監控</button>
+        <button id="btnMonitorOff" class="active-amber" onclick="publishCmd({cmd:'monitor',state:'off'})"><span class="btn-ind"></span>切換待命（靜音）</button>
+      </div>
+    </section>
+
+    <div id="alertBanner" class="alert-banner" role="alert">
+      <span class="px" style="font-size:1rem;">[!]</span>
+      <span id="alertBannerText">異常警報觸發！系統已自動強制排風、升起鐵捲門通風並鳴響警報。</span>
+    </div>
+
+    <section class="main-grid">
+      <div id="garagePanel" class="panel">
+        <div class="card-head">
+          <div class="card-title">
+            <span>即時車庫監控視窗</span>
+            <span class="tag-en">LIVE GARAGE VIEW</span>
+          </div>
+          <span id="garageStateBadge" class="badge b-cyan px">OFFLINE</span>
+        </div>
+
+        <div id="garageViewport" class="garage-viewport">
+          <canvas id="garageCanvas" class="garage-canvas" width="640" height="320" aria-label="地下車庫 HD-2D 像素即時動畫"></canvas>
+          <canvas id="garageLight" class="garage-light" width="640" height="320" aria-hidden="true"></canvas>
+        </div>
+
+        <div class="garage-hud">
+          <span>DOOR: <strong id="hudGate">CLOSE</strong></span>
+          <span>FAN: <strong id="hudFan">OFF</strong></span>
+          <span>LIGHT: <strong id="hudLight">OFF</strong></span>
+          <span>MUSIC: <strong id="hudMusic">IDLE</strong></span>
+          <span>ALERT: <strong id="hudAlert">NONE</strong></span>
+        </div>
+      </div>
+
+      <div class="right-stack">
+        <div id="coPanel" class="panel">
+          <div class="card-head">
+            <div class="card-title"><span>模擬一氧化碳（CO）</span><span class="tag-en">CO SENSOR</span></div>
+            <span id="coBadge" class="badge b-safe">安全</span>
+          </div>
+          <div class="co-row">
+            <div><span id="coValue" class="co-num">--</span> <span class="px" style="font-size:0.8rem;color:var(--muted);">PPM</span></div>
+            <span class="px" style="font-size:0.7rem;color:var(--muted);">LIMIT 70</span>
+          </div>
+          <div class="px-bar-wrap">
+            <div id="coBar" class="px-bar-fill"></div>
+            <div class="px-bar-mark" title="70 ppm 警報門檻"></div>
+          </div>
+          <div class="scale-row">
+            <span>0 ppm</span>
+            <span>解除 &lt; 65 / 警報 ≥ 70 ppm</span>
+            <span>100 ppm</span>
+          </div>
+        </div>
+
+        <div id="envPanel" class="panel">
+          <div class="card-head">
+            <div class="card-title"><span>地下室溫濕度</span><span class="tag-en">DHT11 / SIM</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              <span id="envModeBadge" class="badge b-safe">真實感測中</span>
+              <span id="envAlertBadge" class="badge b-danger" style="display:none;">高溫／高濕</span>
+              <span id="updateTime" class="badge b-neutral px">--:--</span>
+            </div>
+          </div>
+
+          <div class="env-tiles">
+            <div class="env-tile">
+              <div class="env-lbl">目前溫度（≥35°C 警報）</div>
+              <div class="env-val"><span id="tempValue">--</span><span class="u">°C</span></div>
+            </div>
+            <div class="env-tile">
+              <div class="env-lbl">相對濕度（≥85% 警報）</div>
+              <div class="env-val"><span id="humValue">--</span><span class="u">%</span></div>
+            </div>
+          </div>
+
+          <div class="btn-row-2">
+            <button id="btnEnvReal" class="active-cyan" onclick="publishCmd({cmd:'env',sim:'off'})"><span class="btn-ind"></span>真實 DHT11</button>
+            <button id="btnEnvSim" onclick="publishCmd({cmd:'env',sim:'on'})"><span class="btn-ind"></span>手動模擬</button>
+          </div>
+
+          <div id="envSimSliders" class="sim-sliders is-hidden">
+            <div class="tune-box">
+              <div class="tune-lbl"><span>模擬溫度</span><strong id="simTempText">25.0°C</strong></div>
+              <input id="simTempSlider" type="range" min="10" max="50" step="0.5" value="25"
+                     oninput="onSliderInput('simTemp', this.value)" onchange="commitEnvSlider('temp', this.value)">
+            </div>
+            <div class="tune-box">
+              <div class="tune-lbl"><span>模擬濕度</span><strong id="simHumText">60%</strong></div>
+              <input id="simHumSlider" type="range" min="20" max="99" step="1" value="60"
+                     oninput="onSliderInput('simHum', this.value)" onchange="commitEnvSlider('hum', this.value)">
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ctrl-deck">
+      <div class="panel">
+        <div class="card-head">
+          <div class="card-title"><span>車庫鐵捲門</span><span class="tag-en">SG90</span></div>
+          <span id="gateBadge" class="badge b-neutral">已放下關閉</span>
+        </div>
+        <div class="ctrl-meta">遠端指令與本機共用 2 秒行程與自動停機（開門通風）</div>
+        <div class="btn-row-3">
+          <button id="btnGateOpen" onclick="publishCmd({cmd:'gate',state:'open'})"><span class="btn-ind"></span>開啟</button>
+          <button id="btnGateClose" onclick="publishCmd({cmd:'gate',state:'close'})"><span class="btn-ind"></span>關閉</button>
+          <button id="btnGateStop" class="btn-danger" onclick="publishCmd({cmd:'gate',state:'stop'})">停止</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="card-head">
+          <div class="card-title"><span>車庫照明燈</span><span class="tag-en">GPIO 27</span></div>
+          <span id="lightBadge" class="badge b-neutral">已關閉</span>
+        </div>
+        <div class="ctrl-meta">控制地下室照明 LED 與視窗暖光</div>
+        <div class="btn-row-2">
+          <button id="btnLightOn" onclick="publishCmd({cmd:'light',state:'on'})"><span class="btn-ind"></span>開啟照明</button>
+          <button id="btnLightOff" onclick="publishCmd({cmd:'light',state:'off'})"><span class="btn-ind"></span>關閉照明</button>
+        </div>
+        <div style="margin-top:8px;">
+          <div class="ctrl-meta" style="margin-bottom:4px;">畫面燈光色溫（純前端顯示）</div>
+          <div class="btn-row-3">
+            <button id="btnTintWarm" onclick="setLightTint('warm')" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">暖黃</button>
+            <button id="btnTintCool" onclick="setLightTint('cool')" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">冷白</button>
+            <button id="btnTintAuto" onclick="setLightTint('auto')" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">自動</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="fanCard" class="panel">
+        <div class="card-head">
+          <div class="card-title"><span>地下室排風機</span><span class="tag-en">GPIO 25</span></div>
+          <span id="fanBadge" class="badge b-neutral">已停止</span>
+        </div>
+        <div class="forced-note">綜合警報強制排風中（手動鎖定）</div>
+        <div class="ctrl-meta">手動中速排風；警報期間自動高速啟動</div>
+        <div class="btn-row-2">
+          <button id="btnFanOn" onclick="publishCmd({cmd:'fan',state:'on'})"><span class="btn-ind"></span>啟動排風</button>
+          <button id="btnFanOff" onclick="publishCmd({cmd:'fan',state:'off'})"><span class="btn-ind"></span>停止排風</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="card-head">
+        <div class="card-title"><span>蜂鳴器 ADSR 音訊控制台</span><span class="tag-en">AUDIO SYNTH</span></div>
+        <span id="songBadge" class="badge b-neutral">待命中</span>
+      </div>
+
+      <div class="song-top">
+        <select id="songSelect" class="px-select" onchange="publishCmd({cmd:'song',id:Number(this.value)})">
+          <option value="0">0. 快樂頌（Ode to Joy — 80 小節完整版）</option>
+          <option value="1">1. 給愛麗絲（Für Elise — A-B-A-C-A 完整迴旋曲）</option>
+        </select>
+        <button id="btnSongPreviewOn" onclick="publishCmd({cmd:'song',preview:'on'})"><span class="btn-ind"></span>試聽</button>
+        <button id="btnSongPreviewOff" onclick="publishCmd({cmd:'song',preview:'off'})">停止</button>
+      </div>
+
+      <div class="audio-tele">
+        <div class="tele-row">
+          <div class="tele-left">
+            <span id="teleNote" class="note-box">REST</span>
+            <div id="eqBars" class="eq-bars" aria-hidden="true">
+              <span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span>
+              <span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span>
+            </div>
+            <span id="teleFreq" class="px" style="font-size:0.78rem;color:var(--text);">0 HZ</span>
+            <span id="teleDuty" class="px" style="font-size:0.72rem;color:var(--muted);">DUTY 0</span>
+            <span id="teleDyn" class="badge b-neutral px">-</span>
+          </div>
+          <div class="adsr-pills">
+            <span id="pillATTACK" class="adsr-pill">ATK</span>
+            <span id="pillDECAY" class="adsr-pill">DEC</span>
+            <span id="pillSUSTAIN" class="adsr-pill">SUS</span>
+            <span id="pillRELEASE" class="adsr-pill">REL</span>
+            <span id="pillGAP" class="adsr-pill">GAP</span>
+          </div>
+        </div>
+        <div class="prog-wrap"><div id="teleProgressBar" class="prog-fill"></div></div>
+        <div class="tele-meta">
+          <span id="teleSection">樂段：待命</span>
+          <span id="teleBar">小節：0</span>
+          <span id="teleProgressText" class="px" style="font-size:0.7rem;">0 / 0 (00:00 / 00:00)</span>
+        </div>
+      </div>
+
+      <div class="tune-grid">
+        <div class="tune-box">
+          <div class="tune-lbl"><span>ADSR 音色預設</span></div>
+          <div class="btn-row-3">
+            <button id="btnPreset0" class="active-cyan" onclick="publishCmd({cmd:'audio',preset:0})">溫潤音樂盒</button>
+            <button id="btnPreset1" onclick="publishCmd({cmd:'audio',preset:1})">經典八音盒</button>
+            <button id="btnPreset2" onclick="publishCmd({cmd:'audio',preset:2})">柔和警鈴</button>
+          </div>
+        </div>
+        <div class="tune-box">
+          <div class="tune-lbl"><span>整首音域移調</span></div>
+          <div class="btn-row-3">
+            <button id="btnOctaveNeg1" onclick="publishCmd({cmd:'audio',octave:-1})">低沉 (-1)</button>
+            <button id="btnOctave0" class="active-cyan" onclick="publishCmd({cmd:'audio',octave:0})">原調 (0)</button>
+            <button id="btnOctave1" onclick="publishCmd({cmd:'audio',octave:1})">清脆 (+1)</button>
+          </div>
+        </div>
+        <div class="tune-box">
+          <div class="tune-lbl"><span>柔和音量（佔空比）</span><strong id="volValueText">8%</strong></div>
+          <input id="volSlider" type="range" min="2" max="30" value="8"
+                 oninput="onSliderInput('vol', this.value)" onchange="commitAudioSlider('vol', this.value)">
+        </div>
+        <div class="tune-box">
+          <div class="tune-lbl"><span>高頻音量柔化門檻（不降音高）</span><strong id="eqMaxValueText">900 Hz</strong></div>
+          <input id="eqMaxSlider" type="range" min="800" max="2400" step="50" value="900"
+                 oninput="onSliderInput('eqMax', this.value)" onchange="commitAudioSlider('eqMax', this.value)">
+        </div>
+        <div class="tune-box">
+          <div class="tune-lbl"><span>音符靜音間隔（斷奏清晰度）</span><strong id="gapValueText">50 ms</strong></div>
+          <input id="gapSlider" type="range" min="0" max="150" step="5" value="50"
+                 oninput="onSliderInput('gap', this.value)" onchange="commitAudioSlider('gap', this.value)">
+        </div>
+        <div class="tune-box">
+          <div class="tune-lbl"><span>節奏倍率（越小越快）</span><strong id="tempoValueText">1.25x</strong></div>
+          <input id="tempoSlider" type="range" min="0.7" max="2.0" step="0.05" value="1.25"
+                 oninput="onSliderInput('tempo', this.value)" onchange="commitAudioSlider('tempo', this.value)">
+        </div>
+      </div>
+
+      <div class="song-footer">
+        <div id="songMeta" class="ctrl-meta" style="margin:0;">選擇警報／試聽曲目（綜合警報觸發時由警報自動接管播放）。</div>
+        <button id="btnVibrato" onclick="publishCmd({cmd:'audio',vibrato:currentVibrato ? 0 : 1})"><span class="btn-ind"></span>微幅顫音：關閉</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="card-head">
+        <div class="card-title"><span>即時事件紀錄</span><span class="tag-en">EVENT LOG</span></div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="logCount" class="px" style="font-size:0.72rem;color:var(--muted);">0 / 10</span>
+          <button style="min-height:36px;padding:4px 10px;font-size:0.78rem;" onclick="clearLogs()">清除</button>
+        </div>
+      </div>
+      <ul id="logList" class="log-list">
+        <li class="empty-log">尚未連線至 EMQX Broker，請於上方輸入連線設定。</li>
+      </ul>
+    </section>
+
+    <footer class="footer-bar">
+      <span class="px" style="font-size:0.68rem;">ESP32 SMARTGARAGE // EMQX WSS REMOTE</span>
+      <span>加密連線：wss://&lt;host&gt;:8084/mqtt（憑證僅存本機）</span>
+    </footer>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'smartgarage_emqx_cfg_v1';
+    const MAX_LOGS = 10;
+    const SONG_NAMES = ['快樂頌（Ode to Joy）', '給愛麗絲（Für Elise）'];
+
+    let mqttClient = null;
+    let topicStatus = 'smartgarage/v1/status';
+    let topicCmd = 'smartgarage/v1/cmd';
+    let logs = [];
+    let prevState = null;
+    let draggingKey = null;
+    let currentVibrato = false;
+    let lightTintMode = 'auto';
+    try {
+      const savedTint = localStorage.getItem('smartgarage_light_tint');
+      if (savedTint === 'warm' || savedTint === 'cool' || savedTint === 'auto') lightTintMode = savedTint;
+    } catch (e) {}
+
+    const garageScene = (() => {
+      const cvs = document.getElementById('garageCanvas');
+      const ctx = cvs.getContext('2d');
+      const lcvs = document.getElementById('garageLight');
+      const lctx = lcvs.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+
+      const state = {
+        gateOpen: false, gateStop: false, doorPos: 0, doorDir: 0, doorMoving: false, doorMoveMs: 3500,
+        lightOn: false, lightTint: lightTintMode, fanOn: false, anyAlert: false, coHigh: false, tempHigh: false, humHigh: false,
+        humVal: 60, monitoring: false, musicPlaying: false
+      };
+
+      const FONT3X5 = {
+        'A':['010','101','111','101','101'],'B':['110','101','110','101','110'],
+        'D':['110','101','101','101','110'],'E':['111','100','110','100','111'],
+        'I':['111','010','010','010','111'],'N':['101','111','111','101','101'],
+        'S':['011','100','010','001','110'],'T':['111','010','010','010','010'],
+        'X':['101','101','010','101','101'],'Y':['101','101','010','010','010'],
+        '0':['111','101','101','101','111'],'1':['010','110','010','010','111'],
+        ' ':['000','000','000','000','000']
+      };
+
+      function px(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x|0, y|0, w|0, h|0); }
+      function drawText(txt, x, y, c, sc = 2) {
+        ctx.fillStyle = c;
+        let cx = x|0;
+        for (const ch of txt) {
+          const g = FONT3X5[ch] || FONT3X5[' '];
+          for (let r = 0; r < 5; r++)
+            for (let k = 0; k < 3; k++)
+              if (g[r][k] === '1') ctx.fillRect(cx + k * sc, (y|0) + r * sc, sc, sc);
+          cx += 4 * sc;
+        }
+      }
+
+      function drawMusicNote(x, y, type, col) {
+        const ix = x|0, iy = y|0;
+        ctx.fillStyle = col;
+        if (type === 0) {
+          ctx.fillRect(ix, iy + 6, 5, 4);
+          ctx.fillRect(ix + 4, iy, 2, 9);
+          ctx.fillRect(ix + 6, iy, 3, 2);
+          ctx.fillRect(ix + 7, iy + 2, 2, 3);
+        } else {
+          ctx.fillRect(ix, iy + 8, 4, 3);
+          ctx.fillRect(ix + 7, iy + 6, 4, 3);
+          ctx.fillRect(ix + 3, iy + 1, 2, 8);
+          ctx.fillRect(ix + 10, iy, 2, 7);
+          ctx.fillRect(ix + 3, iy, 9, 2);
+        }
+      }
+
+      let renderDoorPos = 0, fanAngle = 0, animT = 0, lastTs = 0, rafId = 0, noteSpawnT = 0;
+      const airP  = Array.from({length: 20}, (_, i) => ({ x: 296 + (i * 21) % 220, y: 72 + (i * 11) % 58, len: 10 + (i % 10), spd: 60 + (i % 4) * 18 }));
+      const doorB = Array.from({length: 9},  (_, i) => ({ x: 24 + (i * 23) % 160, y: 120 + (i * 21) % 120, len: 10 + (i % 8), spd: 34 + (i % 3) * 10 }));
+      const dustP = Array.from({length: 22}, (_, i) => ({ x: 240 + (i * 17) % 260, y: 54 + (i * 19) % 190, vy: 4 + (i % 3) * 2, ph: i * 1.1 }));
+      const coP   = Array.from({length: 20}, (_, i) => ({ x: 140 + (i * 27) % 410, y: 110 + (i * 21) % 145, vy: 18 + (i % 5) * 5, sz: 4 + (i % 2) * 2 }));
+      const hotP  = Array.from({length: 20}, (_, i) => ({ x: 170 + (i * 23) % 360, y: 170 + (i * 17) % 100, vy: 26 + (i % 4) * 6, ph: i }));
+      const humP  = Array.from({length: 26}, (_, i) => ({ x: 36 + (i * 25) % 570, y: 44 + (i * 29) % 235, vy: 34 + (i % 4) * 10 }));
+      const stars = [[34,88],[58,98],[88,82],[122,102],[48,122],[102,118],[136,90],[72,138],[42,152]];
+      const notes = [];
+      const NOTE_COLS = ['#38bdf8', '#fbbf24', '#34d399', '#f472b6'];
+
+      function drawPillar(x) {
+        px(x, 42, 24, 214, '#1f2d44');
+        px(x, 42, 4, 214, '#2f4364');
+        px(x + 20, 42, 4, 214, '#111927');
+        for (let r = 0; r < 34; r++)
+          for (let c = 0; c < 24; c++)
+            px(x + c, 196 + r, 1, 1, ((((r + c) / 6)|0) & 1) === 0 ? '#fbbf24' : '#111827');
+        px(x - 3, 248, 30, 8, '#293a56');
+      }
+
+      function drawRollerDoor() {
+        const dx = 18, dy = 74, dw = 136, dh = 182;
+        px(dx, dy, dw, dh, '#070f21');
+        px(dx, dy + 78, dw, dh - 78, '#0c1936');
+        px(dx, dy + 128, dw, dh - 128, '#13254a');
+        px(dx + 8, dy + 96, 24, 86, '#091224');
+        px(dx + 38, dy + 74, 30, 108, '#0a1428');
+        px(dx + 74, dy + 90, 22, 92, '#091224');
+        px(dx + 102, dy + 66, 26, 116, '#0b162c');
+        px(dx + 46, dy + 84, 4, 4, '#fde047');
+        px(dx + 56, dy + 100, 4, 4, '#fde047');
+        px(dx + 110, dy + 80, 4, 4, '#7dd3fc');
+        px(dx + 118, dy + 98, 4, 4, '#fde047');
+        stars.forEach(([sx, sy], i) => {
+          px(sx, sy, 2, 2, (Math.sin(animT * 2.5 + i * 1.7) > -0.2) ? '#e0f2fe' : '#475569');
+        });
+        px(dx + 112, dy + 16, 10, 10, '#fef08a');
+        px(dx + 116, dy + 14, 8, 8, '#070f21');
+
+        if (renderDoorPos > 0.15) {
+          for (const b of doorB) {
+            b.x += b.spd * (state.anyAlert ? 1.8 : 1.0) * 0.016;
+            if (b.x > dx + dw + 64) b.x = dx + 6;
+            if (b.y > dy + (1 - renderDoorPos) * (dh - 16)) {
+              px(b.x, b.y, b.len, 2, 'rgba(125,211,252,0.45)');
+            }
+          }
+        }
+
+        const closedH = Math.round((1 - renderDoorPos) * (dh - 14)) + 14;
+        const slatH = 10;
+        for (let y = dy; y < dy + closedH - 8; y += slatH) {
+          const h = Math.min(slatH, dy + closedH - 8 - y);
+          px(dx, y, dw, h, '#3b4c68');
+          px(dx, y, dw, 2, '#64748b');
+          if (h >= 8) px(dx, y + h - 2, dw, 2, '#1e293b');
+          px(dx + 6, y + 4, 3, 2, '#475569');
+          px(dx + dw - 9, y + 4, 3, 2, '#475569');
+        }
+        const botY = dy + closedH - 8;
+        px(dx, botY, dw, 8, '#0f172a');
+        px(dx, botY, dw, 2, '#94a3b8');
+        px(dx + 56, botY - 4, 24, 4, '#cbd5e1');
+        px(dx + 59, botY - 3, 18, 2, '#1e293b');
+
+        px(dx - 6, dy - 2, 6, dh + 2, '#475569');
+        px(dx + dw, dy - 2, 6, dh + 2, '#475569');
+        px(dx - 8, dy - 24, dw + 16, 24, '#283852');
+        px(dx - 8, dy - 24, dw + 16, 4, '#475569');
+        px(dx - 6, dy - 4, dw + 12, 4, '#0f172a');
+        px(dx, dy - 16, 4, 4, '#64748b');
+        px(dx + dw - 4, dy - 16, 4, 4, '#64748b');
+
+        const tx = 162, ty = 166;
+        px(tx, ty, 14, 40, '#1e293b');
+        px(tx + 2, ty + 2, 10, 36, '#0f172a');
+        const redOn = state.doorDir < 0 || (state.doorDir === 0 && renderDoorPos <= 0.01);
+        const grnOn = state.doorDir > 0 || (state.doorDir === 0 && renderDoorPos >= 0.99);
+        const ambOn = (state.doorDir !== 0 || (renderDoorPos > 0.01 && renderDoorPos < 0.99)) && (((animT * 4)|0) & 1) === 0;
+        px(tx + 4, ty + 5, 6, 6, redOn ? '#f87171' : '#3f1d24');
+        px(tx + 4, ty + 17, 6, 6, ambOn ? '#fbbf24' : '#3b2e13');
+        px(tx + 4, ty + 29, 6, 6, grnOn ? '#34d399' : '#12352c');
+      }
+
+      function drawFan() {
+        const fx = 220, fy = 66, sz = 70, cx = fx + 35, cy = fy + 35;
+        px(fx, fy, sz, sz, '#283852');
+        px(fx + 2, fy + 2, sz - 4, 2, '#475569');
+        px(fx + 4, fy + 4, sz - 8, sz - 8, '#090e18');
+        for (let y = fy + 8; y < fy + sz - 6; y += 6) px(fx + 5, y, sz - 10, 1, '#131d30');
+        for (let b = 0; b < 5; b++) {
+          const a = fanAngle + (b * Math.PI * 2) / 5;
+          for (let r = 6; r <= 27; r++) {
+            const bend = a + r * 0.024;
+            const bx = cx + Math.cos(bend) * r;
+            const by = cy + Math.sin(bend) * r;
+            px(bx - 2, by - 2, 5, 4, r < 12 ? '#7dd3fc' : r < 21 ? '#38bdf8' : '#0284c7');
+          }
+        }
+        px(cx - 5, cy - 5, 10, 10, '#334155');
+        px(cx - 3, cy - 3, 6, 6, '#e2e8f0');
+        px(fx + 4, cy, sz - 8, 2, 'rgba(148,163,184,0.32)');
+        px(cx, fy + 4, 2, sz - 8, 'rgba(148,163,184,0.32)');
+      }
+
+      function drawBoombox() {
+        const bx = 432, by = 92;
+        px(bx - 6, by + 38, 82, 5, '#334155');
+        px(bx - 3, by + 43, 5, 8, '#1e293b');
+        px(bx + 68, by + 43, 5, 8, '#1e293b');
+        px(bx + 14, by - 5, 42, 5, '#475569');
+        px(bx + 19, by - 3, 32, 3, '#121c2e');
+        px(bx, by, 70, 38, '#2b3b57');
+        px(bx + 2, by + 2, 66, 3, '#4c658e');
+        px(bx + 2, by + 33, 66, 3, '#111927');
+        px(bx + 3, by + 5, 64, 28, '#1a2538');
+        px(bx + 32, by + 6, 6, 3, state.musicPlaying ? '#34d399' : '#fbbf24');
+
+        const pulse = state.musicPlaying ? ((Math.sin(animT * 18) > 0.25) ? 1 : 0) : 0;
+        [bx + 15, bx + 55].forEach((sx) => {
+          const sy = by + 20;
+          px(sx - 9, sy - 9, 18, 18, '#0b111d');
+          px(sx - 8, sy - 8, 16, 16, '#334155');
+          px(sx - 6 + pulse, sy - 6 + pulse, 12 - pulse * 2, 12 - pulse * 2, '#1e293b');
+          px(sx - 3, sy - 3, 6, 6, state.musicPlaying ? '#38bdf8' : '#64748b');
+        });
+
+        px(bx + 26, by + 11, 18, 18, '#090e18');
+        for (let i = 0; i < 5; i++) {
+          const h = state.musicPlaying ? (3 + (((Math.sin(animT * (10 + i * 2.7) + i) + 1) * 6.5)|0)) : 3;
+          const col = i === 2 ? '#fbbf24' : (i & 1) ? '#34d399' : '#38bdf8';
+          px(bx + 28 + i * 3, by + 28 - h, 2, h, state.musicPlaying ? col : '#334155');
+        }
+      }
+
+      function isCoolLight() {
+        if (state.lightTint === 'cool') return true;
+        if (state.lightTint === 'warm') return false;
+        return state.anyAlert || state.doorDir > 0 || renderDoorPos >= 0.99;
+      }
+
+      function drawCar() {
+        const x = 302, y = 198;
+        px(x + 6, 256, 174, 7, 'rgba(0,0,0,0.62)');
+        px(x + 176, y + 40, 8, 4, '#64748b');
+        px(x + 4, y + 22, 174, 26, '#1d4ed8');
+        px(x + 8, y + 22, 166, 4, '#3b82f6');
+        px(x + 4, y + 43, 174, 5, '#1e3a8a');
+        px(x + 40, y + 2, 88, 22, '#2563eb');
+        px(x + 46, y + 2, 76, 4, '#60a5fa');
+        px(x + 46, y + 7, 36, 15, '#0f294a');
+        px(x + 86, y + 7, 36, 15, '#0f294a');
+        px(x + 50, y + 9, 12, 4, '#93c5fd');
+        px(x + 48, y + 13, 6, 4, '#60a5fa');
+        px(x + 90, y + 9, 12, 4, '#93c5fd');
+        px(x + 84, y + 22, 2, 21, '#1e3a8a');
+        px(x + 92, y + 28, 8, 3, '#93c5fd');
+        px(x + 54, y + 28, 8, 3, '#93c5fd');
+        px(x + 4, y + 27, 6, 8, '#64748b');
+        px(x + 172, y + 27, 6, 8, '#ef4444');
+        [x + 30, x + 130].forEach((wx) => {
+          px(wx, 240, 24, 18, '#090d16');
+          px(wx + 4, 242, 16, 14, '#1e293b');
+          px(wx + 6, 245, 12, 8, '#94a3b8');
+          px(wx + 9, 247, 6, 4, '#e2e8f0');
+        });
+      }
+
+      function renderLights(dt) {
+        lctx.clearRect(0, 0, 640, 320);
+        const cool = isCoolLight();
+        if (!state.lightOn) {
+          lctx.fillStyle = 'rgba(6, 12, 28, 0.48)';
+          lctx.fillRect(0, 42, 640, 278);
+        }
+
+        const wetFactor = state.humVal >= 75 ? (0.18 + Math.min(0.24, (state.humVal - 75) * 0.012)) : 0.08;
+        lctx.save();
+        lctx.globalCompositeOperation = 'screen';
+        if (state.lightOn) {
+          const refRGB = cool ? '226, 232, 240' : '253, 230, 138';
+          [304, 444].forEach((cx) => {
+            const g = lctx.createRadialGradient(cx, 286, 6, cx, 286, 78);
+            g.addColorStop(0, 'rgba(' + refRGB + ', ' + (wetFactor * 0.95).toFixed(3) + ')');
+            g.addColorStop(1, 'rgba(' + refRGB + ', 0)');
+            lctx.fillStyle = g;
+            lctx.fillRect(cx - 80, 256, 160, 64);
+          });
+          const roofG = lctx.createRadialGradient(386, 206, 6, 386, 206, 66);
+          roofG.addColorStop(0, 'rgba(' + refRGB + ', 0.24)');
+          roofG.addColorStop(1, 'rgba(' + refRGB + ', 0)');
+          lctx.fillStyle = roofG;
+          lctx.fillRect(310, 192, 160, 36);
+        }
+        if (renderDoorPos > 0.15) {
+          const mg = lctx.createLinearGradient(40, 256, 190, 316);
+          mg.addColorStop(0, 'rgba(56, 189, 248, ' + (wetFactor * 1.15 * renderDoorPos).toFixed(3) + ')');
+          mg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          lctx.fillStyle = mg;
+          lctx.fillRect(18, 256, 210, 64);
+        }
+        const cg = lctx.createRadialGradient(392, 272, 10, 392, 272, 90);
+        cg.addColorStop(0, 'rgba(59, 130, 246, ' + (wetFactor * 0.65).toFixed(3) + ')');
+        cg.addColorStop(1, 'rgba(59, 130, 246, 0)');
+        lctx.fillStyle = cg;
+        lctx.fillRect(290, 256, 200, 56);
+        const tg = lctx.createRadialGradient(478, 266, 2, 478, 266, 26);
+        tg.addColorStop(0, 'rgba(248, 113, 113, ' + (wetFactor * 1.2).toFixed(3) + ')');
+        tg.addColorStop(1, 'rgba(248, 113, 113, 0)');
+        lctx.fillStyle = tg;
+        lctx.fillRect(450, 256, 56, 36);
+        lctx.restore();
+
+        lctx.save();
+        lctx.globalCompositeOperation = 'lighter';
+
+        if (state.lightOn) {
+          const bCore = cool ? 'rgba(241, 245, 249, 0.62)' : 'rgba(254, 249, 195, 0.55)';
+          const bMid  = cool ? 'rgba(226, 232, 240, 0.22)' : 'rgba(253, 224, 71, 0.18)';
+          const bEnd  = cool ? 'rgba(226, 232, 240, 0)'    : 'rgba(253, 224, 71, 0)';
+          const cTop  = cool ? 'rgba(241, 245, 249, 0.24)' : 'rgba(253, 230, 138, 0.22)';
+          const cMid  = cool ? 'rgba(226, 232, 240, 0.09)' : 'rgba(253, 224, 71, 0.08)';
+          const dRGB  = cool ? '241, 245, 249'             : '254, 243, 199';
+          [304, 444].forEach((cx) => {
+            const bloom = lctx.createRadialGradient(cx, 48, 4, cx, 48, 66);
+            bloom.addColorStop(0, bCore);
+            bloom.addColorStop(0.45, bMid);
+            bloom.addColorStop(1, bEnd);
+            lctx.fillStyle = bloom;
+            lctx.fillRect(cx - 70, 24, 140, 96);
+
+            const cone = lctx.createLinearGradient(cx, 48, cx, 270);
+            cone.addColorStop(0, cTop);
+            cone.addColorStop(0.65, cMid);
+            cone.addColorStop(1, bEnd);
+            lctx.fillStyle = cone;
+            lctx.beginPath();
+            lctx.moveTo(cx - 34, 48);
+            lctx.lineTo(cx + 34, 48);
+            lctx.lineTo(cx + 108, 270);
+            lctx.lineTo(cx - 108, 270);
+            lctx.closePath();
+            lctx.fill();
+          });
+          for (const d of dustP) {
+            d.y -= d.vy * dt;
+            if (d.y < 52) d.y = 248;
+            const dx = d.x + Math.sin(animT * 1.4 + d.ph) * 8;
+            const da = 0.25 + 0.35 * Math.sin(animT * 3 + d.ph);
+            lctx.fillStyle = 'rgba(' + dRGB + ', ' + da.toFixed(2) + ')';
+            lctx.fillRect(dx|0, d.y|0, 2, 2);
+          }
+        }
+
+        if (renderDoorPos > 0.1) {
+          const topY = 74 + (1 - renderDoorPos) * 168;
+          const beam = lctx.createLinearGradient(20, topY, 240, 286);
+          beam.addColorStop(0, 'rgba(56, 189, 248, ' + (0.24 * renderDoorPos).toFixed(3) + ')');
+          beam.addColorStop(0.6, 'rgba(56, 189, 248, ' + (0.09 * renderDoorPos).toFixed(3) + ')');
+          beam.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          lctx.fillStyle = beam;
+          lctx.beginPath();
+          lctx.moveTo(18, topY);
+          lctx.lineTo(154, topY);
+          lctx.lineTo(246, 286);
+          lctx.lineTo(18, 286);
+          lctx.closePath();
+          lctx.fill();
+        }
+
+        const exG = lctx.createRadialGradient(596, 90, 4, 596, 90, 44);
+        exG.addColorStop(0, 'rgba(52, 211, 153, 0.34)');
+        exG.addColorStop(1, 'rgba(52, 211, 153, 0)');
+        lctx.fillStyle = exG;
+        lctx.fillRect(550, 44, 90, 90);
+
+        if (state.musicPlaying) {
+          const mb = lctx.createRadialGradient(467, 110, 6, 467, 110, 56);
+          mb.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+          mb.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          lctx.fillStyle = mb;
+          lctx.fillRect(410, 54, 114, 112);
+        }
+
+        if (state.tempHigh) {
+          const hg = lctx.createLinearGradient(0, 320, 0, 210);
+          hg.addColorStop(0, 'rgba(249, 115, 22, 0.28)');
+          hg.addColorStop(1, 'rgba(249, 115, 22, 0)');
+          lctx.fillStyle = hg;
+          lctx.fillRect(0, 210, 640, 110);
+        }
+
+        if (state.anyAlert) {
+          const bx = 561, by = 92;
+          const sw = Math.sin(animT * 5.2);
+          const rb = lctx.createRadialGradient(bx, by, 4, bx, by, 72);
+          rb.addColorStop(0, 'rgba(248, 113, 113, 0.72)');
+          rb.addColorStop(0.4, 'rgba(239, 68, 68, 0.24)');
+          rb.addColorStop(1, 'rgba(239, 68, 68, 0)');
+          lctx.fillStyle = rb;
+          lctx.fillRect(bx - 74, by - 74, 148, 148);
+
+          const ang = Math.PI + sw * 0.75;
+          const len = 240;
+          const ray = lctx.createLinearGradient(bx, by, bx + Math.cos(ang) * len, by + Math.sin(ang) * len);
+          ray.addColorStop(0, 'rgba(248, 113, 113, 0.34)');
+          ray.addColorStop(1, 'rgba(248, 113, 113, 0)');
+          lctx.fillStyle = ray;
+          lctx.beginPath();
+          lctx.moveTo(bx, by);
+          lctx.lineTo(bx + Math.cos(ang - 0.16) * len, by + Math.sin(ang - 0.16) * len);
+          lctx.lineTo(bx + Math.cos(ang + 0.16) * len, by + Math.sin(ang + 0.16) * len);
+          lctx.closePath();
+          lctx.fill();
+
+          const pulseA = (0.12 + 0.12 * Math.sin(animT * 5)).toFixed(3);
+          const vig = lctx.createRadialGradient(320, 160, 170, 320, 160, 360);
+          vig.addColorStop(0, 'rgba(239, 68, 68, 0)');
+          vig.addColorStop(1, 'rgba(239, 68, 68, ' + pulseA + ')');
+          lctx.fillStyle = vig;
+          lctx.fillRect(0, 0, 640, 320);
+        }
+
+        lctx.restore();
+      }
+
+      function render(ts) {
+        if (document.hidden) { rafId = 0; return; }
+        const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+        lastTs = ts;
+        animT += dt;
+
+        if (state.doorDir !== 0) {
+          const moveSec = Math.max(0.2, (state.doorMoveMs || 3500) / 1000);
+          renderDoorPos = Math.max(0, Math.min(1, renderDoorPos + state.doorDir * (dt / moveSec)));
+        }
+        if (state.fanOn) fanAngle += dt * (state.anyAlert ? 13.5 : 4.2);
+
+        px(0, 0, 640, 320, '#0c1321');
+        px(0, 42, 640, 214, '#121c2e');
+        for (let y = 42; y < 62; y += 2)
+          for (let x = (y & 2) ? 0 : 2; x < 640; x += 4)
+            px(x, y, 2, 1, '#0e1626');
+        for (let row = 0; row < 11; row++) {
+          const by = 52 + row * 20;
+          px(0, by, 640, 1, '#18243a');
+          const off = (row & 1) ? 24 : 0;
+          for (let bx = off; bx < 640; bx += 48) px(bx, by, 1, 20, '#18243a');
+        }
+
+        px(0, 0, 640, 42, '#1a2538');
+        px(0, 40, 640, 2, '#334155');
+        px(20, 12, 600, 16, '#283852');
+        px(20, 12, 600, 4, '#415a80');
+        for (let gx = 74; gx < 600; gx += 90) px(gx, 10, 6, 20, '#475569');
+        px(0, 34, 640, 2, '#22324d');
+
+        drawRollerDoor();
+        drawPillar(180);
+        drawPillar(528);
+
+        drawText('BAY 01', 330, 98, '#3b5073', 3);
+        px(504, 202, 12, 32, '#dc2626');
+        px(507, 205, 4, 26, '#f87171');
+        px(508, 196, 4, 6, '#cbd5e1');
+        px(503, 194, 8, 4, '#1e293b');
+        px(514, 198, 4, 14, '#0f172a');
+
+        px(570, 130, 54, 126, '#1a263b');
+        px(574, 134, 46, 122, '#131d2e');
+        px(580, 192, 6, 4, '#94a3b8');
+        px(570, 80, 54, 22, '#064e3b');
+        px(573, 83, 48, 16, '#065f46');
+        drawText('EXIT', 577, 85, '#34d399', 2);
+
+        px(602, 46, 24, 12, '#334155');
+        px(596, 50, 6, 6, '#0f172a');
+        px(626, 49, 8, 4, '#475569');
+        if ((((animT * 2.2)|0) & 1) === 0) px(620, 49, 4, 4, '#f87171');
+
+        px(558, 108, 8, 148, '#334155');
+        px(554, 98, 16, 12, '#1e293b');
+        const beaconOn = state.anyAlert && (Math.sin(animT * 10) > -0.15);
+        px(556, 86, 12, 12, beaconOn ? '#f87171' : '#4b232a');
+
+        drawFan();
+        if (state.fanOn) {
+          const mul = state.anyAlert ? 2.6 : 1.0;
+          const cnt = state.anyAlert ? airP.length : 10;
+          for (let i = 0; i < cnt; i++) {
+            const p = airP[i];
+            p.x += p.spd * mul * dt;
+            if (p.x > 520) p.x = 296;
+            px(p.x, p.y, p.len, 2, state.anyAlert ? 'rgba(56,189,248,0.85)' : 'rgba(125,211,252,0.45)');
+          }
+        }
+
+        drawBoombox();
+        if (state.musicPlaying) {
+          noteSpawnT += dt;
+          if (noteSpawnT >= 0.34) {
+            noteSpawnT = 0;
+            notes.push({
+              x: 448 + Math.random() * 38,
+              y: 86,
+              vy: 26 + Math.random() * 14,
+              ph: Math.random() * Math.PI * 2,
+              type: (Math.random() > 0.5) ? 1 : 0,
+              col: NOTE_COLS[(Math.random() * NOTE_COLS.length)|0],
+              life: 1.0
+            });
+          }
+        }
+        for (let i = notes.length - 1; i >= 0; i--) {
+          const n = notes[i];
+          n.y -= n.vy * dt;
+          n.life -= dt * 0.42;
+          if (n.life <= 0 || n.y < 18) { notes.splice(i, 1); continue; }
+          ctx.globalAlpha = Math.max(0, Math.min(1, n.life));
+          drawMusicNote(n.x + Math.sin(animT * 3.6 + n.ph) * 8, n.y, n.type, n.col);
+          ctx.globalAlpha = 1;
+        }
+
+        const tubeCol = state.lightOn ? (isCoolLight() ? '#f1f5f9' : '#fde68a') : '#475569';
+        [272, 412].forEach((lx) => {
+          px(lx, 42, 66, 5, '#334155');
+          px(lx + 4, 46, 58, 4, tubeCol);
+        });
+
+        px(0, 256, 640, 64, '#1b263b');
+        px(0, 256, 640, 4, '#3b5073');
+        px(280, 264, 220, 4, '#cbd5e1');
+        px(280, 264, 4, 42, '#cbd5e1');
+        px(496, 264, 4, 42, '#cbd5e1');
+        for (let sx = 196; sx < 270; sx += 14) {
+          px(sx, 286, 8, 5, '#fbbf24');
+          px(sx + 8, 286, 6, 5, '#0f172a');
+        }
+        px(184, 287, 4, 4, '#fef08a');
+        px(512, 287, 4, 4, '#fef08a');
+
+        drawCar();
+
+        if (state.coHigh) {
+          for (const p of coP) {
+            p.y -= p.vy * dt;
+            if (p.y < 52) p.y = 264;
+            const wx = p.x + Math.sin(animT * 2.4 + p.y * 0.06) * 5;
+            px(wx, p.y, p.sz, p.sz, (p.sz === 4) ? 'rgba(163,230,53,0.72)' : 'rgba(251,191,36,0.62)');
+          }
+        }
+        if (state.tempHigh) {
+          for (const p of hotP) {
+            p.y -= p.vy * dt;
+            if (p.y < 100) p.y = 290;
+            const wx = p.x + Math.sin(animT * 5 + p.ph) * 4;
+            px(wx, p.y, 4, 5, 'rgba(251,146,60,0.75)');
+            px(wx, p.y + 5, 4, 3, 'rgba(248,113,113,0.48)');
+          }
+        }
+        if (state.humHigh) {
+          for (const p of humP) {
+            p.y += p.vy * dt;
+            if (p.y > 298) p.y = 44;
+            px(p.x, p.y, 2, 5, 'rgba(125,211,252,0.75)');
+          }
+        }
+
+        renderLights(dt);
+
+        if (!state.monitoring) {
+          const blink = (((animT * 1.6)|0) & 1) === 0;
+          px(546, 294, 86, 20, 'rgba(10,15,24,0.88)');
+          px(546, 294, 86, 2, '#475569');
+          drawText('STANDBY', 553, 299, blink ? '#fbbf24' : '#785a16', 2);
+        }
+
+        rafId = requestAnimationFrame(render);
+      }
+
+      function start() { if (!rafId && !document.hidden) { lastTs = 0; rafId = requestAnimationFrame(render); } }
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) start(); });
+      start();
+
+      return {
+        update(next) {
+          const prevDir = state.doorDir;
+          Object.assign(state, next);
+          if (typeof next.doorPos === 'number' && !Number.isNaN(next.doorPos)) {
+            const target = Math.max(0, Math.min(1, next.doorPos));
+            if (state.doorDir === 0 || state.doorDir !== prevDir || Math.abs(renderDoorPos - target) > 0.12) {
+              renderDoorPos = target;
+            } else {
+              renderDoorPos += (target - renderDoorPos) * 0.35;
+            }
+          }
+        }
+      };
+    })();
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function formatTime(d) { return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
+    function formatMMSS(sec) {
+      const s = Math.max(0, Number(sec) || 0);
+      return pad2(Math.floor(s / 60)) + ':' + pad2(Math.floor(s % 60));
+    }
+
+    function updateClock() { document.getElementById('liveClock').textContent = formatTime(new Date()); }
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    function toggleMqttPanel() {
+      document.getElementById('mqttPanel').classList.toggle('is-collapsed');
+    }
+
+    function addLog(kind, tag, msg) {
+      logs.unshift({ time: formatTime(new Date()), kind: kind, tag: tag, msg: msg });
+      if (logs.length > MAX_LOGS) logs.pop();
+      renderLogs();
+    }
+
+    function clearLogs() { logs = []; renderLogs(); }
+
+    function renderLogs() {
+      const list = document.getElementById('logList');
+      document.getElementById('logCount').textContent = logs.length + ' / ' + MAX_LOGS;
+      if (!logs.length) {
+        list.innerHTML = '<li class="empty-log">尚無事件紀錄</li>';
+        return;
+      }
+      list.innerHTML = logs.map((it) =>
+        '<li class="log-item ' + it.kind + '">' +
+          '<span class="log-time">' + it.time + '</span>' +
+          '<span class="badge ' + (it.kind === 'warn' ? 'b-danger' : it.kind === 'ok' ? 'b-safe' : it.kind === 'sys' ? 'b-warn' : 'b-cyan') + '">' + it.tag + '</span>' +
+          '<span class="log-msg">' + it.msg + '</span>' +
+        '</li>'
+      ).join('');
+    }
+
+    function setCloudState(state, text) {
+      const dot = document.getElementById('connDot');
+      const badge = document.getElementById('mqttStatusBadge');
+      document.getElementById('connText').textContent = text;
+      badge.textContent = text;
+      if (state === 'online') {
+        dot.className = 'led-dot';
+        badge.className = 'badge b-safe';
+        document.getElementById('btnMqttDisconnect').disabled = false;
+      } else if (state === 'connecting') {
+        dot.className = 'led-dot connecting';
+        badge.className = 'badge b-warn';
+        document.getElementById('btnMqttDisconnect').disabled = false;
+      } else {
+        dot.className = 'led-dot offline';
+        badge.className = 'badge b-neutral';
+        document.getElementById('btnMqttDisconnect').disabled = true;
+      }
+    }
+
+    function loadSavedCreds() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const cfg = JSON.parse(raw);
+        if (cfg.host) document.getElementById('inputHost').value = cfg.host;
+        if (cfg.user) document.getElementById('inputUser').value = cfg.user;
+        if (cfg.pass) document.getElementById('inputPass').value = cfg.pass;
+        if (cfg.prefix) document.getElementById('inputPrefix').value = cfg.prefix;
+        document.getElementById('chkRemember').checked = true;
+      } catch (e) {}
+    }
+
+    function clearSavedCreds() {
+      disconnectMqtt();
+      localStorage.removeItem(STORAGE_KEY);
+      document.getElementById('inputHost').value = '';
+      document.getElementById('inputUser').value = '';
+      document.getElementById('inputPass').value = '';
+      document.getElementById('inputPrefix').value = 'smartgarage/v1';
+      document.getElementById('chkRemember').checked = false;
+      addLog('sys', '雲端', '已登出並清除本機儲存的 EMQX 連線設定');
+    }
+
+    function connectMqtt() {
+      if (typeof mqtt === 'undefined') {
+        addLog('warn', '雲端', 'mqtt.min.js 載入失敗，請檢查網路連線');
+        return;
+      }
+      const host = document.getElementById('inputHost').value.trim().replace(/^wss?:\/\//i, '').replace(/\/.*$/, '');
+      const user = document.getElementById('inputUser').value.trim();
+      const pass = document.getElementById('inputPass').value;
+      const prefix = (document.getElementById('inputPrefix').value.trim() || 'smartgarage/v1').replace(/\/+$/, '');
+
+      if (!host) {
+        addLog('warn', '雲端', '請先填入 EMQX Broker Host');
+        return;
+      }
+
+      if (document.getElementById('chkRemember').checked) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ host, user, pass, prefix }));
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+
+      disconnectMqtt(true);
+      topicStatus = prefix + '/status';
+      topicCmd = prefix + '/cmd';
+
+      const wsUrl = 'wss://' + host + ':8084/mqtt';
+      const clientId = 'SmartGarageWeb-' + Math.random().toString(16).slice(2, 10);
+      setCloudState('connecting', '連線中...');
+      addLog('sys', '雲端', '正在連線至 ' + wsUrl + ' ...');
+
+      mqttClient = mqtt.connect(wsUrl, {
+        clientId: clientId,
+        username: user || undefined,
+        password: pass || undefined,
+        clean: true,
+        reconnectPeriod: 5000,
+        connectTimeout: 8000
+      });
+
+      mqttClient.on('connect', () => {
+        setCloudState('online', 'WSS 已連線');
+        mqttClient.subscribe(topicStatus, { qos: 0 }, (err) => {
+          if (err) {
+            addLog('warn', '雲端', '訂閱 ' + topicStatus + ' 失敗：' + err.message);
+          } else {
+            addLog('ok', '雲端', '已連線並訂閱 ' + topicStatus);
+            document.getElementById('mqttPanel').classList.add('is-collapsed');
+          }
+        });
+      });
+
+      mqttClient.on('message', (topic, payload) => {
+        if (topic !== topicStatus) return;
+        try {
+          const data = JSON.parse(payload.toString());
+          applyStatus(data);
+        } catch (e) {
+          addLog('warn', '雲端', '收到無法解析的狀態 JSON');
+        }
+      });
+
+      mqttClient.on('reconnect', () => {
+        setCloudState('connecting', '重新連線中...');
+      });
+
+      mqttClient.on('error', (err) => {
+        addLog('warn', '雲端', 'MQTT 錯誤：' + (err && err.message ? err.message : '連線失敗'));
+      });
+
+      mqttClient.on('close', () => {
+        if (mqttClient && !mqttClient.reconnecting) {
+          setCloudState('offline', '已中斷連線');
+        }
+      });
+    }
+
+    function disconnectMqtt(silent) {
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch (e) {}
+        mqttClient = null;
+      }
+      prevState = null;
+      setCloudState('offline', '未連線');
+      if (!silent) addLog('sys', '雲端', '已手動中斷 MQTT 連線');
+    }
+
+    function publishCmd(obj) {
+      if (!mqttClient || !mqttClient.connected) {
+        addLog('warn', '雲端', '尚未連線至 EMQX Broker，無法送出控制指令');
+        document.getElementById('mqttPanel').classList.remove('is-collapsed');
+        return;
+      }
+      mqttClient.publish(topicCmd, JSON.stringify(obj), { qos: 0 });
+    }
+
+    function detectChanges(d) {
+      if (prevState === null) {
+        addLog('sys', '裝置', '已接收到 ESP32 狀態（' + (d.monitoring ? '監控中' : '待命模式') + '，CO ' + d.co + ' ppm）');
+        return;
+      }
+      if (d.monitoring !== prevState.monitoring) {
+        addLog(d.monitoring ? 'ok' : 'sys', '系統', d.monitoring ? '已啟用自動監控（CO / 溫濕度超標將自動連動）' : '已切換為待命（靜音）模式');
+      }
+      if (d.anyAlert !== prevState.anyAlert || d.alarmSource !== prevState.alarmSource) {
+        if (d.anyAlert && !prevState.anyAlert) {
+          const msg = d.alarmSource === 'both'
+            ? 'CO 超標（' + d.co + ' ppm）與溫濕度異常（' + d.temp + '°C / ' + d.hum + '%），自動排風、升起鐵捲門通風並鳴響蜂鳴器'
+            : d.alarmSource === 'env'
+              ? '溫濕度異常（' + d.temp + '°C / ' + d.hum + '%），自動強制排風、升起鐵捲門通風並鳴響蜂鳴器'
+              : 'CO 超標達 ' + d.co + ' ppm（≥ 70 ppm），自動強制排風、升起鐵捲門通風並鳴響蜂鳴器';
+          addLog('warn', '警報', msg);
+        } else if (!d.anyAlert && prevState.anyAlert) {
+          addLog('ok', '解除', d.monitoring ? 'CO 與溫濕度均恢復安全，解除警報並自動關閉鐵捲門' : '切換為待命模式，已解除警報');
+        } else if (d.anyAlert && d.alarmSource !== prevState.alarmSource) {
+          const s = d.alarmSource === 'both' ? 'CO 與溫濕度同時異常' : d.alarmSource === 'co' ? '僅 CO 超標維持警報' : '僅溫濕度異常維持警報';
+          addLog('warn', '警報', '警報來源更新：' + s);
+        }
+      }
+      if (d.gate !== prevState.gate) {
+        addLog(d.gate === 'stop' ? 'warn' : 'ctrl', '鐵捲門',
+          d.gate === 'open' ? '鐵捲門已升起通風' : d.gate === 'close' ? '鐵捲門已放下關閉' : '鐵捲門馬達已手動停止');
+      }
+      if (d.light !== prevState.light) {
+        addLog('ctrl', '照明', d.light ? '車庫照明燈已開啟' : '車庫照明燈已關閉');
+      }
+      if (d.fan !== prevState.fan && d.anyAlert === prevState.anyAlert) {
+        addLog('ctrl', '排風', d.fan ? '地下室排風機已手動啟動' : '地下室排風機已手動停止');
+      }
+      if (d.songId !== undefined && d.songId !== prevState.songId) {
+        addLog('ctrl', '曲目', '蜂鳴器曲目切換為：' + (SONG_NAMES[d.songId] || ('#' + d.songId)));
+      }
+      if (d.preview !== undefined && d.preview !== prevState.preview) {
+        addLog('ctrl', '試聽', d.preview ? '開始試聽蜂鳴器曲目' : '停止蜂鳴器試聽');
+      }
+      if (d.simEnv !== undefined && d.simEnv !== prevState.simEnv) {
+        addLog('sys', '溫濕度', d.simEnv ? '已切換為手動模擬溫濕度模式' : '已切回真實 DHT11 感測模式');
+      }
+    }
+
+    function applyStatus(data) {
+      detectChanges(data);
+      prevState = Object.assign({}, data);
+      document.getElementById('updateTime').textContent = formatTime(new Date()).slice(3);
+
+      const isMon   = Boolean(data.monitoring);
+      const isAlert = Boolean(data.anyAlert);
+      const co      = Number(data.co) || 0;
+      const dT      = (data.temp === null || data.temp === undefined) ? null : Number(data.temp);
+      const dH      = (data.hum === null || data.hum === undefined) ? null : Number(data.hum);
+      const envOver = (dT !== null && dT >= 35.0) || (dH !== null && dH >= 85.0);
+
+      const modeBar = document.getElementById('modeBar');
+      const modeBadge = document.getElementById('modeBadge');
+      const modeDesc = document.getElementById('modeDesc');
+      modeBar.className = 'panel mode-bar ' + (isMon ? 'monitoring' : 'standby');
+      if (isMon) {
+        modeBadge.className = 'badge ' + (isAlert ? 'b-danger' : 'b-safe');
+        modeBadge.textContent = isAlert ? '監控中（綜合警報觸發）' : '監控中';
+        modeDesc.textContent = '自動監控已啟用：CO ≥ 70 ppm 或高溫 ≥ 35°C／高濕 ≥ 85% 自動排風、升起鐵捲門通風與鳴響警報；全數恢復後自動關閉鐵捲門。';
+        document.getElementById('btnMonitorOn').disabled = true;
+        document.getElementById('btnMonitorOn').className = 'active-green';
+        document.getElementById('btnMonitorOff').disabled = false;
+        document.getElementById('btnMonitorOff').className = 'active-amber';
+      } else {
+        modeBadge.className = 'badge b-warn';
+        modeBadge.textContent = '待命（靜音）';
+        modeDesc.textContent = (co >= 70 || envOver)
+          ? '已達警報門檻，但目前為待命模式，請先切換至「監控中」以啟動排風、鐵捲門通風與蜂鳴器自動連動！'
+          : '目前為待命模式（不會自動觸發警報與連動，測試自動連動請先切換至「監控中」）；手動按鈕仍可操作。';
+        document.getElementById('btnMonitorOn').disabled = false;
+        document.getElementById('btnMonitorOn').className = '';
+        document.getElementById('btnMonitorOff').disabled = true;
+        document.getElementById('btnMonitorOff').className = 'active-amber';
+      }
+
+      const banner = document.getElementById('alertBanner');
+      if (isAlert) {
+        document.getElementById('alertBannerText').textContent =
+          data.alarmSource === 'both' ? 'CO 超標與高溫／高濕同時異常！系統已自動強制排風、升起鐵捲門通風並鳴響警報。'
+          : data.alarmSource === 'env' ? '地下室高溫（≥ 35°C）或高濕（≥ 85%）異常！系統已自動強制排風、升起鐵捲門通風並鳴響警報。'
+          : 'CO 濃度超過安全門檻（≥ 70 ppm）！系統已自動強制排風、升起鐵捲門通風並鳴響警報。';
+        banner.classList.add('show');
+      } else {
+        banner.classList.remove('show');
+      }
+
+      const dPos    = (data.doorPos === undefined || data.doorPos === null) ? (data.gate === 'open' ? 1 : 0) : Math.max(0, Math.min(1, Number(data.doorPos)));
+      const dPct    = Math.round(dPos * 100);
+      const dDir    = Number(data.doorDir) || 0;
+      const dMoving = Boolean(data.doorMoving) || dDir !== 0;
+      const dMoveMs = Number(data.doorMoveMs) || 3500;
+
+      const isMusicOn = Boolean(data.preview) || (isAlert && ((data.note && data.note !== 'REST' && Number(data.freq) > 0) || (data.adsr && data.adsr !== 'IDLE')));
+      const vp = document.getElementById('garageViewport');
+      const gPanel = document.getElementById('garagePanel');
+      vp.classList.toggle('is-alert', isAlert);
+      gPanel.classList.toggle('alert-glow', isAlert);
+      garageScene.update({
+        gateOpen:     data.gate === 'open',
+        gateStop:     data.gate === 'stop',
+        doorPos:      dPos,
+        doorDir:      dDir,
+        doorMoving:   dMoving,
+        doorMoveMs:   dMoveMs,
+        lightOn:      Boolean(data.light),
+        fanOn:        Boolean(data.fan),
+        anyAlert:     isAlert,
+        coHigh:       co >= 70,
+        tempHigh:     dT !== null && dT >= 35.0,
+        humHigh:      dH !== null && dH >= 85.0,
+        humVal:       dH === null ? 60 : dH,
+        monitoring:   isMon,
+        musicPlaying: isMusicOn
+      });
+
+      const gBadge = document.getElementById('garageStateBadge');
+      gBadge.className = 'badge px ' + (isAlert ? 'b-danger' : isMon ? 'b-safe' : 'b-cyan');
+      gBadge.textContent = isAlert ? 'ALARM' : isMon ? 'ARMED' : 'STANDBY';
+      document.getElementById('hudGate').textContent  = dDir > 0 ? ('OPEN ' + dPct + '%') : dDir < 0 ? ('CLOSE ' + dPct + '%') : dPct >= 100 ? 'OPEN 100%' : dPct <= 0 ? 'CLOSE 0%' : ('PAUSE ' + dPct + '%');
+      document.getElementById('hudFan').textContent   = data.fan ? (isAlert ? 'TURBO' : 'ON') : 'OFF';
+      document.getElementById('hudLight').textContent = data.light ? 'ON' : 'OFF';
+      document.getElementById('hudMusic').textContent = isMusicOn ? 'PLAY' : 'IDLE';
+      document.getElementById('hudAlert').textContent = (data.alarmSource || 'none').toUpperCase();
+
+      const coEl = document.getElementById('coValue');
+      const coBar = document.getElementById('coBar');
+      const coBadge = document.getElementById('coBadge');
+      coEl.textContent = co;
+      coBar.style.width = Math.min(100, Math.max(0, co)) + '%';
+      if (data.danger) {
+        coEl.className = 'co-num danger'; coBar.className = 'px-bar-fill danger';
+        coBadge.className = 'badge b-danger'; coBadge.textContent = 'CO 危險警報';
+      } else if (!isMon && co >= 70) {
+        coEl.className = 'co-num warn'; coBar.className = 'px-bar-fill warn';
+        coBadge.className = 'badge b-warn'; coBadge.textContent = '已達門檻（請先切換至監控中）';
+      } else if (co >= 50) {
+        coEl.className = 'co-num warn'; coBar.className = 'px-bar-fill warn';
+        coBadge.className = 'badge b-warn'; coBadge.textContent = '濃度偏高';
+      } else {
+        coEl.className = 'co-num'; coBar.className = 'px-bar-fill';
+        coBadge.className = 'badge b-safe'; coBadge.textContent = '安全';
+      }
+
+      document.getElementById('tempValue').textContent = dT === null ? '--' : dT.toFixed(1);
+      document.getElementById('humValue').textContent  = dH === null ? '--' : dH.toFixed(1);
+      const isSim = Boolean(data.simEnv);
+      const envModeBadge = document.getElementById('envModeBadge');
+      const envAlertEl = document.getElementById('envAlertBadge');
+      envModeBadge.className   = isSim ? 'badge b-warn' : 'badge b-safe';
+      envModeBadge.textContent = isSim ? '模擬測試中' : '真實感測中';
+      if (data.envAlert) {
+        envAlertEl.style.display = 'inline-flex'; envAlertEl.className = 'badge b-danger'; envAlertEl.textContent = '高溫／高濕警報連動中';
+      } else if (!isMon && envOver) {
+        envAlertEl.style.display = 'inline-flex'; envAlertEl.className = 'badge b-warn'; envAlertEl.textContent = '已達門檻（請先切換至監控中）';
+      } else {
+        envAlertEl.style.display = 'none';
+      }
+      document.getElementById('btnEnvReal').className = isSim ? '' : 'active-cyan';
+      document.getElementById('btnEnvSim').className  = isSim ? 'active-amber' : '';
+      document.getElementById('envSimSliders').className = isSim ? 'sim-sliders' : 'sim-sliders is-hidden';
+
+      const simT = (data.simTemp === undefined || data.simTemp === null) ? 25.0 : Number(data.simTemp);
+      const simH = (data.simHum === undefined || data.simHum === null) ? 60.0 : Number(data.simHum);
+      if (draggingKey !== 'simTemp') { document.getElementById('simTempSlider').value = String(simT); document.getElementById('simTempText').textContent = simT.toFixed(1) + '°C'; }
+      if (draggingKey !== 'simHum')  { document.getElementById('simHumSlider').value = String(Math.round(simH)); document.getElementById('simHumText').textContent = Math.round(simH) + '%'; }
+
+      const gateBadge = document.getElementById('gateBadge');
+      if (dDir > 0) {
+        gateBadge.className = 'badge b-cyan'; gateBadge.textContent = '開啟中 (' + dPct + '%)';
+        document.getElementById('btnGateOpen').className = 'active-green';
+        document.getElementById('btnGateClose').className = '';
+        document.getElementById('btnGateStop').className = 'btn-danger';
+      } else if (dDir < 0) {
+        gateBadge.className = 'badge b-warn'; gateBadge.textContent = '關閉中 (' + dPct + '%)';
+        document.getElementById('btnGateOpen').className = '';
+        document.getElementById('btnGateClose').className = 'active-dim';
+        document.getElementById('btnGateStop').className = 'btn-danger';
+      } else if (dPct >= 100) {
+        gateBadge.className = 'badge b-safe'; gateBadge.textContent = '已全開 (100%)';
+        document.getElementById('btnGateOpen').className = 'active-green';
+        document.getElementById('btnGateClose').className = '';
+        document.getElementById('btnGateStop').className = 'btn-danger';
+      } else if (dPct <= 0) {
+        gateBadge.className = 'badge b-neutral'; gateBadge.textContent = '已全關 (0%)';
+        document.getElementById('btnGateOpen').className = '';
+        document.getElementById('btnGateClose').className = 'active-dim';
+        document.getElementById('btnGateStop').className = 'btn-danger';
+      } else {
+        gateBadge.className = 'badge b-warn'; gateBadge.textContent = '已暫停 (' + dPct + '%)';
+        document.getElementById('btnGateOpen').className = '';
+        document.getElementById('btnGateClose').className = '';
+        document.getElementById('btnGateStop').className = 'active-red';
+      }
+
+      const lightBadge = document.getElementById('lightBadge');
+      lightBadge.className = 'badge ' + (data.light ? 'b-warn' : 'b-neutral');
+      lightBadge.textContent = data.light ? '開啟中' : '已關閉';
+      document.getElementById('btnLightOn').className  = data.light ? 'active-amber' : '';
+      document.getElementById('btnLightOff').className = data.light ? '' : 'active-dim';
+
+      const fanCard = document.getElementById('fanCard');
+      const fanBadge = document.getElementById('fanBadge');
+      if (isAlert) {
+        fanCard.classList.add('forced');
+        fanBadge.className = 'badge b-danger'; fanBadge.textContent = '自動強制運轉';
+        document.getElementById('btnFanOn').disabled = true;
+        document.getElementById('btnFanOff').disabled = true;
+        document.getElementById('btnFanOn').className = 'active-cyan';
+        document.getElementById('btnFanOff').className = '';
+      } else {
+        fanCard.classList.remove('forced');
+        fanBadge.className = 'badge ' + (data.fan ? 'b-cyan' : 'b-neutral');
+        fanBadge.textContent = data.fan ? '運轉中' : '已停止';
+        document.getElementById('btnFanOn').disabled = false;
+        document.getElementById('btnFanOff').disabled = false;
+        document.getElementById('btnFanOn').className  = data.fan ? 'active-cyan' : '';
+        document.getElementById('btnFanOff').className = data.fan ? '' : 'active-dim';
+      }
+
+      const songSel = document.getElementById('songSelect');
+      const songId  = Number(data.songId) || 0;
+      const isPrev  = Boolean(data.preview);
+      const isPlay  = isAlert || isPrev;
+      if (document.activeElement !== songSel) songSel.value = String(songId);
+
+      const songBadge = document.getElementById('songBadge');
+      const songMeta  = document.getElementById('songMeta');
+      if (isAlert) {
+        songBadge.className = 'badge b-danger'; songBadge.textContent = '警報播放中';
+        songMeta.textContent = '綜合警報期間，由警報自動接管播放所選曲目。';
+        document.getElementById('btnSongPreviewOn').disabled = true;
+        document.getElementById('btnSongPreviewOff').disabled = true;
+        document.getElementById('btnSongPreviewOn').className = '';
+      } else if (isPrev) {
+        songBadge.className = 'badge b-safe'; songBadge.textContent = '試聽播放中';
+        songMeta.textContent = '正在試聽：' + (SONG_NAMES[songId] || ('#' + songId));
+        document.getElementById('btnSongPreviewOn').disabled = false;
+        document.getElementById('btnSongPreviewOff').disabled = false;
+        document.getElementById('btnSongPreviewOn').className = 'active-green';
+      } else {
+        songBadge.className = 'badge b-neutral'; songBadge.textContent = '待命中';
+        songMeta.textContent = '選擇警報／試聽曲目（綜合警報觸發時由警報自動接管播放）。';
+        document.getElementById('btnSongPreviewOn').disabled = false;
+        document.getElementById('btnSongPreviewOff').disabled = false;
+        document.getElementById('btnSongPreviewOn').className = '';
+      }
+
+      document.getElementById('eqBars').className = isPlay ? 'eq-bars playing' : 'eq-bars';
+      document.getElementById('teleNote').textContent = data.note || 'REST';
+      document.getElementById('teleFreq').textContent = (data.freq || 0) + ' HZ';
+      document.getElementById('teleDuty').textContent = 'DUTY ' + (data.duty || 0);
+      document.getElementById('teleDyn').textContent  = data.dyn || '-';
+      document.getElementById('teleSection').textContent = '樂段：' + (data.section || '待命');
+      document.getElementById('teleBar').textContent     = '小節：' + (data.bar || 0);
+
+      const nIdx = Number(data.noteIdx) || 0;
+      const nTot = Number(data.noteTotal) || 0;
+      const pct  = nTot > 0 ? Math.min(100, Math.round(((nIdx + 1) * 100) / nTot)) : 0;
+      document.getElementById('teleProgressBar').style.width = (isPlay ? pct : 0) + '%';
+      document.getElementById('teleProgressText').textContent =
+        (isPlay ? (nIdx + 1) : 0) + ' / ' + nTot + ' (' + formatMMSS(data.elapsedSec) + ' / ' + formatMMSS(data.totalSec) + ')';
+
+      const adsr = data.adsr || 'IDLE';
+      ['ATTACK', 'DECAY', 'SUSTAIN', 'RELEASE', 'GAP'].forEach((st) => {
+        const el = document.getElementById('pill' + st);
+        if (el) el.className = 'adsr-pill' + (adsr === st ? ' active' : '');
+      });
+
+      const presetVal = (data.preset === undefined || data.preset === null) ? 0 : Number(data.preset);
+      const octVal    = (data.octave === undefined || data.octave === null) ? 0 : Number(data.octave);
+      const volVal    = (data.vol === undefined || data.vol === null) ? 8 : Number(data.vol);
+      const eqMaxVal  = (data.eqMax === undefined || data.eqMax === null) ? 900 : Number(data.eqMax);
+      const gapVal    = (data.gap === undefined || data.gap === null) ? 50 : Number(data.gap);
+      const tempoVal  = (data.tempo === undefined || data.tempo === null) ? 1.25 : Number(data.tempo);
+      currentVibrato  = Boolean(data.vibrato);
+
+      document.getElementById('btnPreset0').className = presetVal === 0 ? 'active-cyan' : '';
+      document.getElementById('btnPreset1').className = presetVal === 1 ? 'active-cyan' : '';
+      document.getElementById('btnPreset2').className = presetVal === 2 ? 'active-cyan' : '';
+      document.getElementById('btnOctaveNeg1').className = octVal === -1 ? 'active-cyan' : '';
+      document.getElementById('btnOctave0').className    = octVal === 0  ? 'active-cyan' : '';
+      document.getElementById('btnOctave1').className    = octVal === 1  ? 'active-cyan' : '';
+
+      const btnVib = document.getElementById('btnVibrato');
+      btnVib.innerHTML = '<span class="btn-ind"></span>微幅顫音：' + (currentVibrato ? '開啟' : '關閉');
+      btnVib.className = currentVibrato ? 'active-cyan' : '';
+
+      if (draggingKey !== 'vol')   { document.getElementById('volSlider').value = String(volVal); document.getElementById('volValueText').textContent = volVal + '%'; }
+      if (draggingKey !== 'eqMax') { document.getElementById('eqMaxSlider').value = String(eqMaxVal); document.getElementById('eqMaxValueText').textContent = eqMaxVal + ' Hz'; }
+      if (draggingKey !== 'gap')   { document.getElementById('gapSlider').value = String(gapVal); document.getElementById('gapValueText').textContent = gapVal + ' ms'; }
+      if (draggingKey !== 'tempo') { document.getElementById('tempoSlider').value = tempoVal.toFixed(2); document.getElementById('tempoValueText').textContent = tempoVal.toFixed(2) + 'x'; }
+    }
+
+    function updateSliderLabel(k, v) {
+      if (k === 'vol')     document.getElementById('volValueText').textContent   = v + '%';
+      if (k === 'eqMax')   document.getElementById('eqMaxValueText').textContent = v + ' Hz';
+      if (k === 'gap')     document.getElementById('gapValueText').textContent   = v + ' ms';
+      if (k === 'tempo')   document.getElementById('tempoValueText').textContent = Number(v).toFixed(2) + 'x';
+      if (k === 'simTemp') document.getElementById('simTempText').textContent    = Number(v).toFixed(1) + '°C';
+      if (k === 'simHum')  document.getElementById('simHumText').textContent     = Math.round(Number(v)) + '%';
+    }
+
+    function onSliderInput(k, v) { draggingKey = k; updateSliderLabel(k, v); }
+
+    function commitAudioSlider(k, v) {
+      draggingKey = null;
+      updateSliderLabel(k, v);
+      const payload = { cmd: 'audio' };
+      payload[k] = (k === 'tempo') ? Number(v) : parseInt(v, 10);
+      publishCmd(payload);
+    }
+
+    function commitEnvSlider(p, v) {
+      draggingKey = null;
+      updateSliderLabel(p === 'temp' ? 'simTemp' : 'simHum', v);
+      const payload = { cmd: 'env' };
+      payload[p] = Number(v);
+      publishCmd(payload);
+    }
+
+    function setLightTint(mode) {
+      if (mode !== 'warm' && mode !== 'cool' && mode !== 'auto') return;
+      lightTintMode = mode;
+      try { localStorage.setItem('smartgarage_light_tint', mode); } catch (e) {}
+      garageScene.update({ lightTint: mode });
+      updateLightTintButtons();
+    }
+
+    function updateLightTintButtons() {
+      const bw = document.getElementById('btnTintWarm');
+      const bc = document.getElementById('btnTintCool');
+      const ba = document.getElementById('btnTintAuto');
+      if (bw) bw.className = lightTintMode === 'warm' ? 'active-amber' : '';
+      if (bc) bc.className = lightTintMode === 'cool' ? 'active-cyan' : '';
+      if (ba) ba.className = lightTintMode === 'auto' ? 'active-green' : '';
+    }
+    updateLightTintButtons();
+
+    loadSavedCreds();
+  </script>
+</body>
+</html>
