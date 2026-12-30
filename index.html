@@ -558,20 +558,20 @@
 
       <div class="panel">
         <div class="card-head">
-          <div class="card-title"><span>車庫照明燈</span><span class="tag-en">GPIO 27</span></div>
+          <div class="card-title"><span>車庫照明燈</span><span class="tag-en">RGB 27/18/19</span></div>
           <span id="lightBadge" class="badge b-neutral">已關閉</span>
         </div>
-        <div class="ctrl-meta">控制地下室照明 LED 與視窗暖光</div>
+        <div class="ctrl-meta">控制地下室 RGB 照明燈與視窗光影</div>
         <div class="btn-row-2">
           <button id="btnLightOn" onclick="publishCmd({cmd:'light',state:'on'})"><span class="btn-ind"></span>開啟照明</button>
           <button id="btnLightOff" onclick="publishCmd({cmd:'light',state:'off'})"><span class="btn-ind"></span>關閉照明</button>
         </div>
         <div style="margin-top:8px;">
-          <div class="ctrl-meta" style="margin-bottom:4px;">畫面燈光色溫（純前端顯示）</div>
+          <div class="ctrl-meta" style="margin-bottom:4px;">燈光色溫（實體 RGB 同步）</div>
           <div class="btn-row-3">
-            <button id="btnTintWarm" onclick="setLightTint('warm')" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">暖黃</button>
-            <button id="btnTintCool" onclick="setLightTint('cool')" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">冷白</button>
-            <button id="btnTintAuto" onclick="setLightTint('auto')" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">自動</button>
+            <button id="btnTintWarm" onclick="publishCmd({cmd:'light',color:'yellow'})" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">暖黃</button>
+            <button id="btnTintCool" onclick="publishCmd({cmd:'light',color:'white'})" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">冷白</button>
+            <button id="btnTintAuto" class="active-green" onclick="publishCmd({cmd:'light',color:'auto'})" style="min-height:36px;padding:4px 6px;font-size:0.78rem;">自動</button>
           </div>
         </div>
       </div>
@@ -709,11 +709,6 @@
     let prevState = null;
     let draggingKey = null;
     let currentVibrato = false;
-    let lightTintMode = 'auto';
-    try {
-      const savedTint = localStorage.getItem('smartgarage_light_tint');
-      if (savedTint === 'warm' || savedTint === 'cool' || savedTint === 'auto') lightTintMode = savedTint;
-    } catch (e) {}
 
     const garageScene = (() => {
       const cvs = document.getElementById('garageCanvas');
@@ -724,7 +719,7 @@
 
       const state = {
         gateOpen: false, gateStop: false, doorPos: 0, doorDir: 0, doorMoving: false, doorMoveMs: 3500,
-        lightOn: false, lightTint: lightTintMode, fanOn: false, anyAlert: false, coHigh: false, tempHigh: false, humHigh: false,
+        lightOn: false, lightColor: 'yellow', fanOn: false, anyAlert: false, coHigh: false, tempHigh: false, humHigh: false,
         humVal: 60, monitoring: false, musicPlaying: false
       };
 
@@ -905,9 +900,7 @@
       }
 
       function isCoolLight() {
-        if (state.lightTint === 'cool') return true;
-        if (state.lightTint === 'warm') return false;
-        return state.anyAlert || state.doorDir > 0 || renderDoorPos >= 0.99;
+        return state.lightColor === 'white';
       }
 
       function drawCar() {
@@ -1477,6 +1470,10 @@
       if (d.light !== prevState.light) {
         addLog('ctrl', '照明', d.light ? '車庫照明燈已開啟' : '車庫照明燈已關閉');
       }
+      if (d.lightMode !== undefined && d.lightMode !== prevState.lightMode) {
+        const lmNames = ['暖黃', '冷白', '自動'];
+        addLog('ctrl', '色溫', '照明色溫模式切換為：' + (lmNames[d.lightMode] || d.lightMode));
+      }
       if (d.fan !== prevState.fan && d.anyAlert === prevState.anyAlert) {
         addLog('ctrl', '排風', d.fan ? '地下室排風機已手動啟動' : '地下室排風機已手動停止');
       }
@@ -1544,6 +1541,9 @@
       const dMoving = Boolean(data.doorMoving) || dDir !== 0;
       const dMoveMs = Number(data.doorMoveMs) || 3500;
 
+      const lMode  = (data.lightMode === undefined || data.lightMode === null) ? 2 : Number(data.lightMode);
+      const lColor = (data.lightColor === 'white') ? 'white' : 'yellow';
+
       const isMusicOn = Boolean(data.preview) || (isAlert && ((data.note && data.note !== 'REST' && Number(data.freq) > 0) || (data.adsr && data.adsr !== 'IDLE')));
       const vp = document.getElementById('garageViewport');
       const gPanel = document.getElementById('garagePanel');
@@ -1557,6 +1557,7 @@
         doorMoving:   dMoving,
         doorMoveMs:   dMoveMs,
         lightOn:      Boolean(data.light),
+        lightColor:   lColor,
         fanOn:        Boolean(data.fan),
         anyAlert:     isAlert,
         coHigh:       co >= 70,
@@ -1647,10 +1648,13 @@
       }
 
       const lightBadge = document.getElementById('lightBadge');
-      lightBadge.className = 'badge ' + (data.light ? 'b-warn' : 'b-neutral');
-      lightBadge.textContent = data.light ? '開啟中' : '已關閉';
+      lightBadge.className = 'badge ' + (data.light ? (lColor === 'white' ? 'b-cyan' : 'b-warn') : 'b-neutral');
+      lightBadge.textContent = data.light ? (lColor === 'white' ? '開啟中（冷白）' : '開啟中（暖黃）') : '已關閉';
       document.getElementById('btnLightOn').className  = data.light ? 'active-amber' : '';
       document.getElementById('btnLightOff').className = data.light ? '' : 'active-dim';
+      document.getElementById('btnTintWarm').className = lMode === 0 ? 'active-amber' : '';
+      document.getElementById('btnTintCool').className = lMode === 1 ? 'active-cyan'  : '';
+      document.getElementById('btnTintAuto').className = lMode === 2 ? 'active-green' : '';
 
       const fanCard = document.getElementById('fanCard');
       const fanBadge = document.getElementById('fanBadge');
@@ -1771,24 +1775,6 @@
       payload[p] = Number(v);
       publishCmd(payload);
     }
-
-    function setLightTint(mode) {
-      if (mode !== 'warm' && mode !== 'cool' && mode !== 'auto') return;
-      lightTintMode = mode;
-      try { localStorage.setItem('smartgarage_light_tint', mode); } catch (e) {}
-      garageScene.update({ lightTint: mode });
-      updateLightTintButtons();
-    }
-
-    function updateLightTintButtons() {
-      const bw = document.getElementById('btnTintWarm');
-      const bc = document.getElementById('btnTintCool');
-      const ba = document.getElementById('btnTintAuto');
-      if (bw) bw.className = lightTintMode === 'warm' ? 'active-amber' : '';
-      if (bc) bc.className = lightTintMode === 'cool' ? 'active-cyan' : '';
-      if (ba) ba.className = lightTintMode === 'auto' ? 'active-green' : '';
-    }
-    updateLightTintButtons();
 
     loadSavedCreds();
   </script>
