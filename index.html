@@ -673,7 +673,7 @@
       </div>
 
       <div class="song-footer">
-        <div id="songMeta" class="ctrl-meta" style="margin:0;">選擇警報／試聽曲目（CO 緊急警報觸發時由警報自動接管播放）。</div>
+        <div id="songMeta" class="ctrl-meta" style="margin:0;">選擇警報／試聽曲目（CO／高溫警報觸發時由警報自動接管播放）。</div>
         <button id="btnVibrato" onclick="publishCmd({cmd:'audio',vibrato:currentVibrato ? 0 : 1})"><span class="btn-ind"></span>微幅顫音：關閉</button>
       </div>
     </section>
@@ -1446,22 +1446,27 @@
         return;
       }
       if (d.monitoring !== prevState.monitoring) {
-        addLog(d.monitoring ? 'ok' : 'sys', '系統', d.monitoring ? '已啟用自動監控（溫濕度超標自動啟動排風；CO 超標啟動排風、開門與警報）' : '已切換為待命（靜音）模式');
+        addLog(d.monitoring ? 'ok' : 'sys', '系統', d.monitoring ? '已啟用自動監控（高濕自動除濕；高溫啟動排風與警報；CO 超標啟動排風、開門與警報）' : '已切換為待命（靜音）模式');
       }
-      if (d.anyAlert !== prevState.anyAlert || d.alarmSource !== prevState.alarmSource) {
-        if (d.anyAlert && !prevState.anyAlert) {
-          const msg = d.alarmSource === 'both'
-            ? 'CO 超標（' + d.co + ' ppm）與溫濕度異常（' + d.temp + '°C / ' + d.hum + '%），自動排風、升起鐵捲門通風並鳴響蜂鳴器'
-            : d.alarmSource === 'env'
-              ? '溫濕度異常（' + d.temp + '°C / ' + d.hum + '%），已自動強制啟動排風'
-              : 'CO 超標達 ' + d.co + ' ppm（≥ 70 ppm），自動強制排風、升起鐵捲門通風並鳴響蜂鳴器';
+      const curAlarm  = (d.alarmActive !== undefined) ? Boolean(d.alarmActive) : Boolean(d.anyAlert);
+      const prevAlarm = (prevState.alarmActive !== undefined) ? Boolean(prevState.alarmActive) : Boolean(prevState.anyAlert);
+      if (curAlarm !== prevAlarm || d.danger !== prevState.danger || d.isHighTemp !== prevState.isHighTemp) {
+        if (curAlarm && !prevAlarm) {
+          const msg = (d.danger && d.isHighTemp)
+            ? 'CO 超標（' + d.co + ' ppm）與高溫（' + d.temp + '°C）同時異常，自動排風、升起鐵捲門並鳴響警報'
+            : d.danger
+              ? 'CO 超標達 ' + d.co + ' ppm（≥ 70 ppm），自動強制排風、升起鐵捲門並鳴響警報'
+              : '地下室高溫達 ' + d.temp + '°C（≥ 35°C），自動強制排風並啟動聲光警報';
           addLog('warn', '警報', msg);
-        } else if (!d.anyAlert && prevState.anyAlert) {
-          addLog('ok', '解除', d.monitoring ? (prevState.danger ? '警報均恢復安全，已恢復排風並自動關閉鐵捲門' : '溫濕度已恢復正常，排風機恢復手動狀態') : '切換為待命模式，已解除警報');
-        } else if (d.anyAlert && d.alarmSource !== prevState.alarmSource) {
-          const s = d.alarmSource === 'both' ? 'CO 與溫濕度同時異常（排風、開門與警報）' : d.alarmSource === 'co' ? '僅 CO 超標維持警報' : 'CO 已解除，僅溫濕度異常維持排風';
-          addLog('warn', '警報', '警報來源更新：' + s);
+        } else if (!curAlarm && prevAlarm) {
+          addLog('ok', '解除', d.monitoring ? (prevState.danger ? 'CO／高溫警報解除，停止蜂鳴器並自動關閉鐵捲門' : '高溫警報解除，已停止蜂鳴器') : '切換為待命模式，已解除警報');
+        } else if (curAlarm) {
+          if (d.danger && !prevState.danger) addLog('warn', '警報', 'CO 濃度同步超標（' + d.co + ' ppm），自動升起鐵捲門通風');
+          else if (!d.danger && prevState.danger) addLog('ok', '解除', 'CO 濃度已恢復安全並關閉鐵捲門（高溫警報持續中）');
         }
+      }
+      if (d.isHighHum !== undefined && Boolean(d.isHighHum) !== Boolean(prevState.isHighHum)) {
+        addLog(d.isHighHum ? 'sys' : 'ok', '除濕', d.isHighHum ? ('高濕（' + d.hum + '%），自動強制啟動排風除濕') : '濕度已恢復正常，除濕聯動結束');
       }
       if (d.gate !== prevState.gate) {
         addLog(d.gate === 'stop' ? 'warn' : 'ctrl', '鐵捲門',
@@ -1493,21 +1498,25 @@
       prevState = Object.assign({}, data);
       document.getElementById('updateTime').textContent = formatTime(new Date()).slice(3);
 
-      const isMon   = Boolean(data.monitoring);
-      const isAlert = Boolean(data.anyAlert);
-      const co      = Number(data.co) || 0;
-      const dT      = (data.temp === null || data.temp === undefined) ? null : Number(data.temp);
-      const dH      = (data.hum === null || data.hum === undefined) ? null : Number(data.hum);
-      const envOver = (dT !== null && dT >= 35.0) || (dH !== null && dH >= 85.0);
+      const isMon       = Boolean(data.monitoring);
+      const isCoAlert   = Boolean(data.danger);
+      const isHighTemp  = Boolean(data.isHighTemp);
+      const isHighHum   = Boolean(data.isHighHum);
+      const isAlert     = (data.alarmActive !== undefined) ? Boolean(data.alarmActive) : (isCoAlert || isHighTemp || Boolean(data.anyAlert));
+      const isFanForced = isAlert || isHighHum;
+      const co          = Number(data.co) || 0;
+      const dT          = (data.temp === null || data.temp === undefined) ? null : Number(data.temp);
+      const dH          = (data.hum === null || data.hum === undefined) ? null : Number(data.hum);
+      const envOver     = (dT !== null && dT >= 35.0) || (dH !== null && dH >= 85.0);
 
       const modeBar = document.getElementById('modeBar');
       const modeBadge = document.getElementById('modeBadge');
       const modeDesc = document.getElementById('modeDesc');
       modeBar.className = 'panel mode-bar ' + (isMon ? 'monitoring' : 'standby');
       if (isMon) {
-        modeBadge.className = 'badge ' + (isAlert ? 'b-danger' : 'b-safe');
-        modeBadge.textContent = isAlert ? '監控中（綜合警報觸發）' : '監控中';
-        modeDesc.textContent = '自動監控已啟用：溫濕度超標自動啟動排風；CO 超標啟動排風、開門與警報。';
+        modeBadge.className = 'badge ' + (isAlert ? 'b-danger' : isHighHum ? 'b-cyan' : 'b-safe');
+        modeBadge.textContent = isAlert ? '監控中（警報觸發）' : isHighHum ? '監控中（高濕自動除濕中）' : '監控中';
+        modeDesc.textContent = '自動監控已啟用：高濕（≥ 85%）自動除濕排風；高溫（≥ 35°C）啟動排風與聲光警報；CO 超標（≥ 70 ppm）啟動排風、開門與聲光警報。';
         document.getElementById('btnMonitorOn').disabled = true;
         document.getElementById('btnMonitorOn').className = 'active-green';
         document.getElementById('btnMonitorOff').disabled = false;
@@ -1516,7 +1525,7 @@
         modeBadge.className = 'badge b-warn';
         modeBadge.textContent = '待命（靜音）';
         modeDesc.textContent = (co >= 70 || envOver)
-          ? '已達警報門檻，但目前為待命模式，請先切換至「監控中」以啟動自動連動（溫濕度超標自動啟動排風；CO 超標啟動排風、開門與警報）！'
+          ? '已達門檻，但目前為待命模式，請先切換至「監控中」以啟動自動連動（高濕除濕；高溫排風警報；CO 排風開門警報）！'
           : '目前為待命模式（不會自動觸發警報與連動，測試自動連動請先切換至「監控中」）；手動按鈕仍可操作。';
         document.getElementById('btnMonitorOn').disabled = false;
         document.getElementById('btnMonitorOn').className = '';
@@ -1527,8 +1536,8 @@
       const banner = document.getElementById('alertBanner');
       if (isAlert) {
         document.getElementById('alertBannerText').textContent =
-          data.alarmSource === 'both' ? 'CO 超標與高溫／高濕同時異常！系統已自動強制排風、升起鐵捲門通風並鳴響警報。'
-          : data.alarmSource === 'env' ? '地下室高溫（≥ 35°C）或高濕（≥ 85%）異常！系統已自動強制啟動排風機。'
+          (isCoAlert && isHighTemp) ? 'CO 超標與地下室高溫同時異常！系統已自動強制排風、升起鐵捲門通風並鳴響警報。'
+          : isHighTemp ? '地下室高溫異常（≥ 35°C）！系統已自動強制排風並啟動聲光警報。'
           : 'CO 濃度超過安全門檻（≥ 70 ppm）！系統已自動強制排風、升起鐵捲門通風並鳴響警報。';
         banner.classList.add('show');
       } else {
@@ -1544,8 +1553,7 @@
       const lMode  = (data.lightMode === undefined || data.lightMode === null) ? 2 : Number(data.lightMode);
       const lColor = (data.lightColor === 'white') ? 'white' : 'yellow';
 
-      const isCoAlert = Boolean(data.danger);
-      const isMusicOn = Boolean(data.preview) || (isCoAlert && ((data.note && data.note !== 'REST' && Number(data.freq) > 0) || (data.adsr && data.adsr !== 'IDLE')));
+      const isMusicOn = Boolean(data.preview) || (isAlert && ((data.note && data.note !== 'REST' && Number(data.freq) > 0) || (data.adsr && data.adsr !== 'IDLE')));
       const vp = document.getElementById('garageViewport');
       const gPanel = document.getElementById('garagePanel');
       vp.classList.toggle('is-alert', isAlert);
@@ -1570,13 +1578,13 @@
       });
 
       const gBadge = document.getElementById('garageStateBadge');
-      gBadge.className = 'badge px ' + (isAlert ? 'b-danger' : isMon ? 'b-safe' : 'b-cyan');
-      gBadge.textContent = isAlert ? 'ALARM' : isMon ? 'ARMED' : 'STANDBY';
+      gBadge.className = 'badge px ' + (isAlert ? 'b-danger' : isHighHum ? 'b-cyan' : isMon ? 'b-safe' : 'b-cyan');
+      gBadge.textContent = isAlert ? 'ALARM' : isHighHum ? 'DEHUMID' : isMon ? 'ARMED' : 'STANDBY';
       document.getElementById('hudGate').textContent  = dDir > 0 ? ('OPEN ' + dPct + '%') : dDir < 0 ? ('CLOSE ' + dPct + '%') : dPct >= 100 ? 'OPEN 100%' : dPct <= 0 ? 'CLOSE 0%' : ('PAUSE ' + dPct + '%');
-      document.getElementById('hudFan').textContent   = data.fan ? (isAlert ? 'TURBO' : 'ON') : 'OFF';
+      document.getElementById('hudFan').textContent   = data.fan ? (isAlert ? 'TURBO' : isHighHum ? 'DEHUMID' : 'ON') : 'OFF';
       document.getElementById('hudLight').textContent = data.light ? 'ON' : 'OFF';
       document.getElementById('hudMusic').textContent = isMusicOn ? 'PLAY' : 'IDLE';
-      document.getElementById('hudAlert').textContent = (data.alarmSource || 'none').toUpperCase();
+      document.getElementById('hudAlert').textContent = isAlert ? ((isCoAlert && isHighTemp) ? 'CO+TEMP' : isCoAlert ? 'CO' : 'TEMP') : (isHighHum ? 'DEHUMID' : 'NONE');
 
       const coEl = document.getElementById('coValue');
       const coBar = document.getElementById('coBar');
@@ -1604,8 +1612,10 @@
       const envAlertEl = document.getElementById('envAlertBadge');
       envModeBadge.className   = isSim ? 'badge b-warn' : 'badge b-safe';
       envModeBadge.textContent = isSim ? '模擬測試中' : '真實感測中';
-      if (data.envAlert) {
-        envAlertEl.style.display = 'inline-flex'; envAlertEl.className = 'badge b-danger'; envAlertEl.textContent = '高溫／高濕警報連動中';
+      if (isHighTemp) {
+        envAlertEl.style.display = 'inline-flex'; envAlertEl.className = 'badge b-danger'; envAlertEl.textContent = isHighHum ? '高溫警報＋高濕除濕' : '高溫警報連動中';
+      } else if (isHighHum) {
+        envAlertEl.style.display = 'inline-flex'; envAlertEl.className = 'badge b-cyan'; envAlertEl.textContent = '高濕自動除濕中';
       } else if (!isMon && envOver) {
         envAlertEl.style.display = 'inline-flex'; envAlertEl.className = 'badge b-warn'; envAlertEl.textContent = '已達門檻（請先切換至監控中）';
       } else {
@@ -1666,6 +1676,13 @@
         document.getElementById('btnFanOff').disabled = true;
         document.getElementById('btnFanOn').className = 'active-cyan';
         document.getElementById('btnFanOff').className = '';
+      } else if (isFanForced) {
+        fanCard.classList.remove('forced');
+        fanBadge.className = 'badge b-cyan'; fanBadge.textContent = '高濕自動除濕中';
+        document.getElementById('btnFanOn').disabled = true;
+        document.getElementById('btnFanOff').disabled = true;
+        document.getElementById('btnFanOn').className = 'active-cyan';
+        document.getElementById('btnFanOff').className = '';
       } else {
         fanCard.classList.remove('forced');
         fanBadge.className = 'badge ' + (data.fan ? 'b-cyan' : 'b-neutral');
@@ -1679,14 +1696,14 @@
       const songSel = document.getElementById('songSelect');
       const songId  = Number(data.songId) || 0;
       const isPrev  = Boolean(data.preview);
-      const isPlay  = isCoAlert || isPrev;
+      const isPlay  = isAlert || isPrev;
       if (document.activeElement !== songSel) songSel.value = String(songId);
 
       const songBadge = document.getElementById('songBadge');
       const songMeta  = document.getElementById('songMeta');
-      if (isCoAlert) {
+      if (isAlert) {
         songBadge.className = 'badge b-danger'; songBadge.textContent = '警報播放中';
-        songMeta.textContent = 'CO 緊急警報期間，由警報自動接管播放所選曲目。';
+        songMeta.textContent = 'CO／高溫警報期間，由警報自動接管播放所選曲目。';
         document.getElementById('btnSongPreviewOn').disabled = true;
         document.getElementById('btnSongPreviewOff').disabled = true;
         document.getElementById('btnSongPreviewOn').className = '';
@@ -1698,7 +1715,7 @@
         document.getElementById('btnSongPreviewOn').className = 'active-green';
       } else {
         songBadge.className = 'badge b-neutral'; songBadge.textContent = '待命中';
-        songMeta.textContent = '選擇警報／試聽曲目（CO 緊急警報觸發時由警報自動接管播放）。';
+        songMeta.textContent = '選擇警報／試聽曲目（CO／高溫警報觸發時由警報自動接管播放）。';
         document.getElementById('btnSongPreviewOn').disabled = false;
         document.getElementById('btnSongPreviewOff').disabled = false;
         document.getElementById('btnSongPreviewOn').className = '';
